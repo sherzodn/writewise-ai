@@ -6,7 +6,7 @@ Salohiddin uchun shaxsiy IELTS Academic Writing murabbiyi: Salohiddin's personal
 - QA reports: [`docs/QA-PHASE1.md`](docs/QA-PHASE1.md), [`docs/QA-PHASE2.md`](docs/QA-PHASE2.md)
 - Development standards (Claude Code skills): [`.claude/skills/`](.claude/skills)
 
-## Features (Phases 1–3)
+## Features (Phases 1–4)
 
 - Sign-in with database sessions and login rate limiting
 - Diagnostic assessment: 30 closed items plus a Task 2 writing sample. It gives provisional skill estimates and never invents IELTS bands.
@@ -20,7 +20,11 @@ Salohiddin uchun shaxsiy IELTS Academic Writing murabbiyi: Salohiddin's personal
 - Sentence Gym: AI-marked original sentences with target words, collocations and academic phrases, plus sentence combining (rubric-based, score computed by the app)
 - Paragraph Lab: one developed paragraph at a time, with an optional guided (step-by-step) mode
 - Collocation spaced repetition and a phrase library grouped by function
-- Language modes: Bilingual / English-dominant / English immersion
+- 90-day programme: 13 weekly themes with objectives, focus skills (weak earlier skills carried over) and writing focus
+- Checkpoints at days 30, 60 and 90 (diagnostic retest + mock exam) with a side-by-side comparison
+- Timed 60-minute mock exam (Task 1 + Task 2) with a weighted band estimate
+- Weekly reports with recommendations in English and Uzbek, progress charts and a skill table (`/progress`)
+- Language modes: Bilingual / English-dominant / English immersion, with a performance-based suggestion to change (never automatic)
 
 ## Running locally
 

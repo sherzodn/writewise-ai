@@ -41,10 +41,11 @@ Services receive `(db, studentId, …)` explicitly, so they can be integration-t
 
 Shared educational content is kept separate from each student's progress.
 
-**Content (shared):** `Skill`, `Exercise`, `VocabularyItem`, `Collocation` (with a gapped example for SRS recall), `WritingPrompt` (Task 1 prompts carry `visual`: the chart data), `Phrase` (phrase library), `OpenTask` (Sentence Gym / Paragraph Lab task with rubric and hidden model answers)
+**Content (shared):** `Skill`, `Exercise`, `VocabularyItem`, `Collocation` (with a gapped example for SRS recall), `WritingPrompt` (Task 1 prompts carry `visual`: the chart data; `mockOnly` marks full-length Task 2 prompts reserved for mock exams), `Phrase` (phrase library), `OpenTask` (Sentence Gym / Paragraph Lab task with rubric and hidden model answers)
 **Identity:** `User`, `Session`, `LoginAttempt`, `StudentProfile`
 **AI examiner (Phase 2):** `PromptVersion` (immutable prompt text + hash), `AIUsageLog` (every model call: tokens, latency, status, local day), `WritingEvaluation` (1:1 with a submission; four criterion bands, server-computed overall band, full validated JSON), `WritingFeedback` (sentence items, linked to a `Mistake` for errors), `WritingRevision` (the student's own rewrite + AI verdict)
-**Progress (student-scoped):** `StudentSkill`, `StudentSkillHistory`, `DiagnosticAssessment`, `StudySession`, `ExerciseAttempt`, `StudentVocabulary`, `VocabularyReview`, `StudentCollocation`, `CollocationReview`, `OpenTaskAttempt` (AI-marked open answer: verdict, server-computed score, validated result), `Mistake`, `MistakeOccurrence` (source: exercise attempt, writing submission or open attempt), `DailyPlan`, `DailyPlanItem`, `WritingSubmission` (with `visualSnapshot` for Task 1)
+**Progress (student-scoped):** `StudentSkill`, `StudentSkillHistory`, `DiagnosticAssessment`, `StudySession`, `ExerciseAttempt`, `StudentVocabulary`, `VocabularyReview`, `StudentCollocation`, `CollocationReview`, `OpenTaskAttempt` (AI-marked open answer: verdict, server-computed score, validated result), `Mistake`, `MistakeOccurrence` (source: exercise attempt, writing submission or open attempt), `DailyPlan`, `DailyPlanItem`, `WritingSubmission` (with `visualSnapshot` for Task 1; context `DIAGNOSTIC` / `PRACTICE` / `MOCK`)
+**Analytics & curriculum (Phase 4, student-scoped):** `Checkpoint` (day-30/60/90 retest: a `CHECKPOINT` study session over the diagnostic items plus a linked mock exam; unique per student and number), `MockExam` (one Task 1 + one Task 2 prompt, server deadline, the two submissions, overtime), `WeeklyReport` (immutable snapshot of a finished programme week, with its policy version). `StudentProfile` gains `languageModeChangedAt` and `languageSuggestionDismissedAt`. The 13-week curriculum is code content (`src/content/curriculum.ts`), validated by tests.
 
 Key constraints:
 - `StudentSkill (studentId, skillId)` unique; `StudentVocabulary (studentId, vocabularyItemId)` unique; `Mistake (studentId, patternKey)` unique; `DailyPlan (studentId, planDate)` unique.
@@ -53,7 +54,7 @@ Key constraints:
 - Indexes on every `studentId` foreign key, plus `StudentVocabulary.dueAt` and `MistakeOccurrence.occurredAt`.
 - Grammar topics are modelled as `Skill` rows with category `GRAMMAR`, which avoids a separate `GrammarTopic` table.
 
-Deferred to later phases: `LearningGoal`, `Achievement`, `Lesson`/`LearningModule` (Phase 4+).
+Deferred to later phases: `LearningGoal`, `Achievement`, `Lesson`/`LearningModule` (Phase 5+).
 
 ## 4. Core workflows
 
@@ -83,6 +84,11 @@ Deferred to later phases: `LearningGoal`, `Achievement`, `Lesson`/`LearningModul
 12. **Task 1 with visuals (Phase 3)**: each Task 1 prompt defines its data first (`src/domain/task1-visual.ts`: line, bar, pie, table, process, map, mixed). The chart is rendered from that data with Recharts (plus a data-table view), the submission snapshots it (`visualSnapshot`), and the examiner request contains the same data as text with computed facts (start/end, highest/lowest, map additions/removals). The AI never reads values from an image and never invents them.
 13. **Sentence Gym (Phase 3)** `/gym`: open sentence production (a vocabulary word or collocation in an original sentence, academic phrases, sentence combining). **Paragraph Lab** `/paragraphs`: one developed paragraph against a rubric, with an optional guided mode (topic sentence → explanation → example → link) that simply joins the parts; any coherent structure is accepted. Flow: deterministic pre-check (length, sentence count, required forms, copying; no AI call, no budget used) → `open-production-v1` rates each rubric criterion → server validation → `OpenTaskAttempt`, skill observation, verified errors → Mistake Bank. Model answers are revealed only after the attempt; corrections stay hidden until requested.
 14. **Collocation SRS (Phase 3)** `/collocations`: the student types the missing collocate in a gapped example. Same SM-2 scheduler as vocabulary, 5 new collocations a day. A typical wrong collocate ("do a decision") is recognised and only allows AGAIN.
+16. **90-day programme (Phase 4)**: day 1 is the local day the diagnostic was completed. 13 weeks (four stages: foundation → sentences and paragraphs → IELTS task development → performance), each with objectives (EN/UZ), focus skills, a preferred writing task/question types and, in weeks 10–12, a mock exam. The dashboard shows the week; `/progress` shows the programme, the weekly reports, the charts and the skill table.
+17. **Checkpoints (Phase 4)** `/checkpoint`: at days 30, 60 and 90 the plan holds a 30-minute retest with the diagnostic's closed items (answers withheld until finished) and a 60-minute mock exam. The comparison table puts the diagnostic and every checkpoint side by side, with the writing estimate (diagnostic essay, then the checkpoint mock).
+18. **Mock exam (Phase 4)** `/mock`: one server-timed 60-minute window for Task 1 (with its visual) and a full Task 2; drafts are kept in the browser, the tasks can be switched freely, and both are submitted at 00:00. Each task is evaluated by the normal examiner (API or manual mode).
+19. **Weekly report (Phase 4)** `/progress/week/N`: plan completion, active days, practice accuracy, recall, Gym/Lab answers, texts, mistakes, skill changes, evaluations and 2–3 recommendations in English and Uzbek.
+20. **Language-mode suggestion (Phase 4)**: a dashboard card proposes one step (more English or more support) with the reason; "Switch" or "Not now". It is never applied automatically.
 15. **Phrase library (Phase 3)** `/phrases`: phrases grouped by function (overview, trends, comparing, process, opinion, hedging, cause/effect, concession, examples, concluding) with pattern, example, Uzbek and common errors, filterable by Task 1/2, linking to focused Sentence Gym practice.
 8. **Mistake Bank**: recurring patterns with occurrence counts, every individual occurrence, an explanation and a status (`ACTIVE` → `IMPROVING` → `RESOLVED`). A **Practise this mistake** action starts a targeted session.
 9. **Dashboard**: today's plan, the skill profile (state, evidence, last practised), vocabulary due count and the top recurring mistakes.
@@ -147,6 +153,18 @@ Deferred to later phases: `LearningGoal`, `Achievement`, `Lesson`/`LearningModul
 - Budgets (per student, per local day, counted on first attempts only): `AI_DAILY_EVALUATIONS` (default 6), `AI_DAILY_REVISION_CHECKS` (default 40). Invalid values fall back to the defaults.
 - A published prompt id is immutable: `syncPromptVersions` refuses a changed text with the same id. Change a prompt by adding `…-v2`.
 
+**Curriculum** (`curriculum.ts`, `curriculum-v1`):
+- Programme day = calendar days since the diagnostic day + 1 (student's time zone); week = ⌈day / 7⌉, capped at 13. Planning stages, not promises: no date is tied to a band.
+- Week focus: the week's skills get +0.15 priority with the reason "This week's focus …". An earlier week's practice skill is **carried over** (up to 2) while it has ≥ 5 evidence items and a recent mean < 60%, so the calendar never moves a student past a weak prerequisite. Weeks 11–13 pick the two weakest measured skills; with no evidence they pick nothing (no inference from missing data).
+- Practice prompts follow the week's task type and question types (least used first); mock-only prompts are never offered as practice.
+- Checkpoint `n` is due from day 30·n until its retest is finished (a missed one is still taken first). A mock is due when a checkpoint needs one or the week asks for one and none was submitted this week, and only if the budget has 60 minutes.
+- Plan `v3`: fixed blocks first (retest 30, mock 60, never scaled), then the regular plan fitted into the remaining minutes; on a mock day the writing block is dropped. The total never exceeds the budget.
+- Mock estimate = (Task 1 band + 2 × Task 2 band) / 3, rounded to the nearest half band; shown only when both tasks are evaluated. Late submissions are accepted with the overtime recorded; before the deadline each task needs ≥ 20 words, at the deadline any non-empty text is accepted.
+
+**Weekly report** (`weekly-report.ts`, `report-v1`): computed from stored evidence grouped by local day; finished weeks are stored once and reused, the current week is live. Recommendations in priority order: completion < 60%; a pattern repeated ≥ 3 times; the weakest skill with ≥ 3 answers that week and an estimate < 60%; no full text in a finished week; vocabulary recall < 70% over ≥ 20 reviews; otherwise one encouraging line naming next week. At most 3. Rates from fewer than 5 items are shown as "too few to judge".
+
+**Language mode** (`language-mode.ts`, `lang-v1`): one step at a time, from closed-practice accuracy over the last 14 days. Bilingual → English-dominant: ≥ 14 days in the mode, programme day ≥ 14, ≥ 40 answers, ≥ 75%. English-dominant → immersion: programme day ≥ 35, ≥ 60 answers, ≥ 80%. One step back: ≥ 7 days in the mode, ≥ 20 answers, < 55%. "Not now" silences suggestions for 7 days.
+
 **AI modes and models** (`src/server/ai/index.ts`, `manual.ts`):
 - `api` (an API key is set): two model tiers. `examiner` (full Task 1/Task 2 evaluation): `ANTHROPIC_MODEL`, default `claude-opus-5-5`, effort `high`. `light` (revision checks, Sentence Gym, Paragraph Lab): `ANTHROPIC_MODEL_LIGHT`, default `claude-sonnet-5-5`, effort `medium` (`ANTHROPIC_EFFORT_LIGHT`). The usage log records the model used for every call.
 - `manual` (no key; the default unless `AI_MANUAL_MODE=off`): the server builds one self-contained prompt (system prompt + request + JSON schema). The student pastes it into **their own** Claude chat and pastes the reply back. The reply goes through the same validation (schema, verbatim quotes, rubric ids, band arithmetic) via a single-shot `PastedReplyProvider` (no retry). It is stored with provider `manual`, logged with zero tokens, and has no daily budget because the server pays nothing. A pasted reply is refused in `api` mode, so API results can never be replaced by pasted ones.
@@ -172,6 +190,7 @@ Deferred to later phases: `LearningGoal`, `Achievement`, `Lesson`/`LearningModul
 - No secrets in the repo: `.env` is gitignored and `.env.example` is provided. The seed password comes from `SEED_STUDENT_PASSWORD`.
 - Login rate limiting; generic "invalid email or password" error.
 - AI: `ANTHROPIC_API_KEY` is read only on the server (never `NEXT_PUBLIC_`); the production build was scanned for the key and the prompt text. Per-student daily budgets cap spend. `LLM_PROVIDER=fake` is refused when `NODE_ENV=production`.
+- Checkpoints, mock exams and weekly reports are loaded by id **and** `studentId`; a plan item passed to them must belong to the student and have the matching activity. Checkpoint answers are withheld until the retest is finished; a mock exam is claimed atomically on submit, so a double submit cannot create two pairs of texts.
 - The student's text is passed as data inside tags, and the examiner prompt tells the model to ignore instructions in it. Every model output is validated server-side before it touches the database.
 
 ## 7. Roadmap
@@ -181,7 +200,7 @@ Deferred to later phases: `LearningGoal`, `Achievement`, `Lesson`/`LearningModul
 | **1 Foundation & diagnostic** (done) | Auth, profile and language mode, diagnostic, mastery model, grammar/collocation/sentence practice, vocabulary SRS, Mistake Bank, adaptive daily plan, writing practice capture, dashboard, tests |
 | **2 AI Writing Examiner** (done) | LLM provider abstraction (Anthropic + fake), `PromptVersion`, `AIUsageLog`, versioned JSON evaluation schema + validation + retry, evaluation of stored submissions against the four criteria with band **estimates**, sentence feedback → Mistake Bank, criterion skills updated, revision workflow, daily budgets. Task 1 criteria are supported by the schema; Task 1 prompts arrive with the visuals in Phase 3 |
 | **3 Paragraph Lab & Sentence Gym** (done) | AI-marked open production (vocabulary/collocation/phrase sentences, sentence combining, paragraphs) with rubrics and server-computed scores; Paragraph Lab with a guided mode; Task 1 visuals generated from defined data (Recharts) for line, bar, pie, table, process, map and mixed; Task 1 evaluation against the same data; phrase library; collocation SRS; plan `v2` |
-| 4 Analytics & curriculum | 90-day curriculum calendar, weekly reports, trend charts, milestone assessments at days 30/60/90, timed mocks, language mode recommendation |
+| **4 Analytics & curriculum** (done) | 13-week curriculum with week focus and carried-over remediation; checkpoints at days 30/60/90 (diagnostic retest + mock exam) with a comparison table; 60-minute mock exams with a weighted estimate; weekly reports with bilingual recommendations; progress charts (criterion bands, minutes, accuracy, mistakes) and skill table; language-mode suggestion; plan `v3` |
 | 5 Multi-student | Admin, sign-up/invite, per-student content assignment |
 
 ## 8. Phase 1 — acceptance criteria
@@ -213,6 +232,16 @@ Deferred to later phases: `LearningGoal`, `Achievement`, `Lesson`/`LearningModul
 6. Plan v2 never exceeds the budget; Sentence Gym and Paragraph Lab appear only when AI is configured and the rules above are met; plan blocks complete at their target; another student's plan item is refused.
 7. Typecheck, lint, unit, integration and E2E pass (E2E covers Task 1 visual, collocation SRS, Sentence Gym and Paragraph Lab with the fake provider).
 
+## 8d. Phase 4 — acceptance criteria
+
+1. The programme starts on the diagnostic day; before it there are no weeks, reports or checkpoints.
+2. Checkpoint day plans the retest (30) and the mock (60) within the budget; smaller budgets never exceed the limit and skip the mock if it does not fit.
+3. Checkpoint answers stay hidden until the retest ends; the comparison uses the same items as the diagnostic and states the practice effect.
+4. A mock exam has a server deadline, stores two `MOCK` submissions (Task 1 with its visual snapshot), cannot be submitted twice, records overtime, and its estimate appears only after both evaluations.
+5. Weekly reports are traceable to stored data, snapshotted after the week ends, and refuse weeks that have not started or another student's data.
+6. The language mode changes only when the student accepts a suggestion.
+7. Typecheck, lint, unit, integration and E2E pass (E2E covers the week card, progress page, weekly report, checkpoint notice and a full mock exam with evaluation).
+
 ## 9. Known limitations
 
 - AI bands are estimates from one model and are not yet calibrated against essays scored by qualified IELTS examiners (planned: a curated calibration set + eval). Open-production rubric ratings come from the same single model and are not yet calibrated either.
@@ -221,3 +250,6 @@ Deferred to later phases: `LearningGoal`, `Achievement`, `Lesson`/`LearningModul
 - Diagnostic estimates are provisional and based on few items. The UI says so.
 - Task 1 places and figures are fictional practice data. Maps are schematic block plans, not drawn maps. The diagnostic is still Task 2 only.
 - Without an API key, AI marking works only through manual copy-and-paste. This is slower, and its results are self-reported.
+- Checkpoints reuse the diagnostic's closed items for comparability, so part of the improvement can be familiarity. Parallel item sets are future content work.
+- The curriculum weeks set emphasis through priorities and prompt choice; there are no separate lesson pages yet. Weeks with few matching prompts or exercises fall back to the general pool.
+- Mock-exam Task 2 prompts: 6 (one per question type); Task 1 prompts are shared with practice. Mock estimates come from the same uncalibrated model.
