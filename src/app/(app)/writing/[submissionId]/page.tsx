@@ -10,7 +10,7 @@ import { ServiceError } from "@/server/services/types";
 import { CRITERION_LABEL, type CheckedEvaluation } from "@/domain/writing-evaluation";
 import { Alert, Badge, Card, PageHeader } from "@/components/ui";
 import { UzText } from "@/components/uz-text";
-import { FEEDBACK_CATEGORY_LABEL, formatBand, REVISION_VERDICT_LABEL } from "@/components/labels";
+import { FEEDBACK_CATEGORY_LABEL, formatBand, REVISION_VERDICT_LABEL, WRITING_CONTEXT_LABEL } from "@/components/labels";
 import { EvaluateButton } from "../evaluate-button";
 import { ManualEvaluate } from "../manual-evaluate";
 import { RevisionForm } from "./revision-form";
@@ -96,7 +96,7 @@ export default async function SubmissionPage({ params, searchParams }: PageProps
     <div className="space-y-8">
       <PageHeader
         title="Writing evaluation"
-        subtitle={`${sub.taskType === "TASK1" ? "Task 1" : "Task 2"} · ${sub.context === "DIAGNOSTIC" ? "Diagnostic" : "Practice"} · ${sub.wordCount} words · ${ev.createdAt.toLocaleDateString("en-GB")}`}
+        subtitle={`${sub.taskType === "TASK1" ? "Task 1" : "Task 2"} · ${WRITING_CONTEXT_LABEL[sub.context] ?? sub.context} · ${sub.wordCount} words · ${ev.createdAt.toLocaleDateString("en-GB")}`}
       >
         <Link href="/writing" className="text-sm text-brand-700 underline">
           All submissions

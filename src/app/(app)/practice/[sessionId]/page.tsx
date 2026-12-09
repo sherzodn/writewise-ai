@@ -19,6 +19,7 @@ export default async function SessionPage({ params }: PageProps<"/practice/[sess
     throw e;
   });
   if (view.kind === "DIAGNOSTIC") redirect("/diagnostic");
+  if (view.kind === "CHECKPOINT") redirect("/checkpoint");
 
   return (
     <div>

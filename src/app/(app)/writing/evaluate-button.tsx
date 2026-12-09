@@ -5,7 +5,16 @@ import { useRouter } from "next/navigation";
 import { Alert, Button } from "@/components/ui";
 import { evaluateSubmissionAction } from "../actions";
 
-export function EvaluateButton({ submissionId, label = "Evaluate with AI examiner" }: { submissionId: string; label?: string }) {
+export function EvaluateButton({
+  submissionId,
+  label = "Evaluate with AI examiner",
+  stay = false,
+}: {
+  submissionId: string;
+  label?: string;
+  /** Stay on the current page (e.g. the mock exam results) instead of opening the evaluation. */
+  stay?: boolean;
+}) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -21,7 +30,7 @@ export function EvaluateButton({ submissionId, label = "Evaluate with AI examine
             setError(null);
             const res = await evaluateSubmissionAction(submissionId);
             if (!res.ok) setError(res.error);
-            else router.push(`/writing/${submissionId}`);
+            else if (!stay) router.push(`/writing/${submissionId}`);
             router.refresh();
           })
         }

@@ -81,7 +81,7 @@ function SeriesView({ v }: { v: SeriesVisual }) {
       <XAxis dataKey="category" tick={{ fill: MUTED, fontSize: 12 }} stroke={MUTED} label={{ value: v.xLabel, position: "insideBottom", offset: -4, fill: MUTED, fontSize: 12 }} />
       <YAxis tick={{ fill: MUTED, fontSize: 12 }} stroke={MUTED} width={48} label={{ value: v.yLabel, angle: -90, position: "insideLeft", fill: MUTED, fontSize: 12, style: { textAnchor: "middle" } }} />
       {tooltip}
-      {v.series.length > 1 && <Legend verticalAlign="top" height={28} wrapperStyle={{ fontSize: 12, color: INK }} />}
+      {v.series.length > 1 && <Legend verticalAlign="top" height={28} wrapperStyle={{ fontSize: 12 }} formatter={(v) => <span style={{ color: INK }}>{v}</span>} />}
     </>
   );
   return (

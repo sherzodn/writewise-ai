@@ -5,7 +5,9 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { db } from "@/server/db";
 import { requireStudent } from "@/server/auth/current";
-import { toStudentCtx, updatePreferences } from "@/server/services/profile";
+import { dismissLanguageSuggestion, setLanguageMode, toStudentCtx, updatePreferences } from "@/server/services/profile";
+import { startOrResumeCheckpoint } from "@/server/services/checkpoints";
+import { startMockExam, submitMockExam } from "@/server/services/mock-exam";
 import { startPracticeSession, submitAnswer, type SubmitResult } from "@/server/services/practice";
 import { completeDiagnostic, startOrResumeDiagnostic } from "@/server/services/diagnostic";
 import { completeVocabPlanItem, revealCard, submitReview, type VocabRevealDTO } from "@/server/services/vocabulary";
@@ -86,6 +88,11 @@ export async function startPlanItemAction(formData: FormData) {
       redirect(`/gym?planItem=${item.id}`);
     case "PARAGRAPH":
       redirect(`/paragraphs?planItem=${item.id}`);
+    case "CHECKPOINT":
+      await startOrResumeCheckpoint(db, student, item.id);
+      redirect("/checkpoint");
+    case "MOCK_EXAM":
+      redirect(`/mock?planItem=${item.id}`);
     case "MISTAKE_REVIEW": {
       if (!item.patternKey) redirect("/mistakes");
       const sessionId = await startPracticeSession(db, student, { target: { kind: "pattern", patternKey: item.patternKey }, planItemId: item.id });
@@ -280,6 +287,51 @@ export async function submitRevisionAction(
     revalidatePath("/", "layout");
     return { verdict: rev.verdict, comment: rev.comment };
   });
+}
+
+// ───────────── Checkpoints & mock exams ─────────────
+
+export async function startCheckpointAction() {
+  await startOrResumeCheckpoint(db, await ctx());
+  redirect("/checkpoint");
+}
+
+export async function startMockExamAction(formData: FormData) {
+  const planItem = formData.get("planItemId");
+  const mock = await startMockExam(db, await ctx(), { planItemId: typeof planItem === "string" && planItem ? Id.parse(planItem) : undefined });
+  redirect(`/mock/${mock.id}`);
+}
+
+const MockSubmitSchema = z.object({
+  mockId: Id,
+  task1: z.string().max(8000),
+  task2: z.string().max(8000),
+  task1Sec: z.number().int().min(0).max(86_400).optional(),
+  task2Sec: z.number().int().min(0).max(86_400).optional(),
+});
+
+export async function submitMockExamAction(input: z.input<typeof MockSubmitSchema>): Promise<ActionResult<{ id: string; overtimeSec: number }>> {
+  return run(async () => {
+    const res = await submitMockExam(db, await ctx(), MockSubmitSchema.parse(input));
+    revalidatePath("/", "layout");
+    return { id: res.id, overtimeSec: res.overtimeSec };
+  });
+}
+
+// ───────────── Language mode suggestion ─────────────
+
+const ModeSchema = z.enum(["BILINGUAL", "ENGLISH_DOMINANT", "IMMERSION"]);
+
+export async function acceptLanguageModeAction(formData: FormData) {
+  const student = await ctx();
+  await setLanguageMode(db, student.id, ModeSchema.parse(formData.get("mode")));
+  revalidatePath("/", "layout");
+}
+
+export async function dismissLanguageSuggestionAction() {
+  const student = await ctx();
+  await dismissLanguageSuggestion(db, student.id);
+  revalidatePath("/", "layout");
 }
 
 // ───────────── Settings ─────────────

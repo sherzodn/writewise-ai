@@ -18,6 +18,8 @@ export const ACTIVITY_LABEL: Record<string, string> = {
   COLLOCATION_SRS: "Collocation review",
   SENTENCE_GYM: "Sentence Gym",
   PARAGRAPH: "Paragraph Lab",
+  CHECKPOINT: "Checkpoint retest",
+  MOCK_EXAM: "Mock exam (60 min)",
 };
 
 export const OPEN_VERDICT_LABEL: Record<string, { label: string; tone: "rose" | "amber" | "green" }> = {
@@ -70,3 +72,5 @@ export const REVISION_VERDICT_LABEL: Record<string, { label: string; tone: "rose
 };
 
 export const formatBand = (b: number | string | { toString(): string }) => Number(b.toString()).toFixed(1);
+
+export const WRITING_CONTEXT_LABEL: Record<string, string> = { DIAGNOSTIC: "Diagnostic", PRACTICE: "Practice", MOCK: "Mock exam" };

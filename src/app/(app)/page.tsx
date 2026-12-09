@@ -2,7 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { db } from "@/server/db";
 import { requireStudent } from "@/server/auth/current";
-import { toStudentCtx } from "@/server/services/profile";
+import { languageSuggestion, toStudentCtx } from "@/server/services/profile";
+import { getProgramme } from "@/server/services/programme";
 import { getOrCreateTodayPlan } from "@/server/services/plan";
 import { getSkillProfile } from "@/server/services/skills";
 import { countVocabulary } from "@/server/services/vocabulary";
@@ -11,18 +12,22 @@ import { isProvisional } from "@/domain/mastery";
 import { Badge, Card, PageHeader, buttonClass } from "@/components/ui";
 import { ACTIVITY_LABEL, MASTERY_LABEL, MISTAKE_STATUS } from "@/components/labels";
 import { UzText } from "@/components/uz-text";
-import { startPlanItemAction } from "./actions";
+import { acceptLanguageModeAction, dismissLanguageSuggestionAction, startPlanItemAction } from "./actions";
+
+const MODE_LABEL = { BILINGUAL: "Bilingual", ENGLISH_DOMINANT: "English-dominant", IMMERSION: "English immersion" } as const;
 
 export const metadata: Metadata = { title: "Today" };
 
 export default async function DashboardPage() {
   const profile = await requireStudent();
   const student = toStudentCtx(profile);
-  const [plan, skills, vocab, mistakes] = await Promise.all([
+  const [plan, skills, vocab, mistakes, programme, suggestion] = await Promise.all([
     getOrCreateTodayPlan(db, student),
     getSkillProfile(db, student.id),
     countVocabulary(db, student.id),
     listMistakes(db, student.id),
+    getProgramme(db, student),
+    languageSuggestion(db, student),
   ]);
   const done = plan.items.filter((i) => i.status === "DONE").reduce((a, i) => a + i.minutes, 0);
   const mode = student.languageMode;
@@ -42,6 +47,46 @@ export default async function DashboardPage() {
             Your plan is personalised from evidence. Until the diagnostic is done, no skill level is assumed.
           </p>
           <UzText mode={mode}>Diagnostikadan boshlang — u tugaguncha hech qanday daraja taxmin qilinmaydi.</UzText>
+        </Card>
+      )}
+
+      {programme && (
+        <Card className="flex flex-wrap items-center justify-between gap-3" data-testid="week-card">
+          <div className="min-w-0 flex-1">
+            <p className="text-sm text-slate-500">
+              Day {Math.min(programme.day, 90)} of 90 · Week {programme.week} of 13
+              {programme.nextCheckpointDay ? ` · next checkpoint: day ${programme.nextCheckpointDay}` : ""}
+            </p>
+            <p className="font-medium">{programme.weekDef.title}</p>
+            <UzText mode={mode}>{programme.weekDef.titleUz}</UzText>
+          </div>
+          <Link href="/progress" className={buttonClass("secondary")}>
+            Progress and reports
+          </Link>
+        </Card>
+      )}
+
+      {suggestion && (
+        <Card className="space-y-2 border-l-4 border-l-amber-500" data-testid="language-suggestion">
+          <p className="font-medium">
+            Suggestion: try {MODE_LABEL[suggestion.mode]} mode
+          </p>
+          <p className="text-sm text-slate-600">{suggestion.reason}</p>
+          <UzText mode={mode}>{suggestion.reasonUz}</UzText>
+          <div className="flex flex-wrap gap-2">
+            <form action={acceptLanguageModeAction}>
+              <input type="hidden" name="mode" value={suggestion.mode} />
+              <button type="submit" className={buttonClass("primary")}>
+                Switch to {MODE_LABEL[suggestion.mode]}
+              </button>
+            </form>
+            <form action={dismissLanguageSuggestionAction}>
+              <button type="submit" className={buttonClass("secondary")}>
+                Not now
+              </button>
+            </form>
+          </div>
+          <p className="text-xs text-slate-500">You can change the mode at any time in Settings.</p>
         </Card>
       )}
 

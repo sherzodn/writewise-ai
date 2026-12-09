@@ -3,9 +3,11 @@ import { db } from "@/server/db";
 import { requireStudent } from "@/server/auth/current";
 import { listSubmissions, pickPracticePrompt } from "@/server/services/writing";
 import { getPlanItemForStudent } from "@/server/services/plan";
+import { getProgramme } from "@/server/services/programme";
+import { toStudentCtx } from "@/server/services/profile";
 import Link from "next/link";
 import { Badge, Card, PageHeader } from "@/components/ui";
-import { formatBand } from "@/components/labels";
+import { formatBand, WRITING_CONTEXT_LABEL } from "@/components/labels";
 import { isAiConfigured } from "@/server/ai";
 import { EvaluateButton } from "./evaluate-button";
 import { PracticeWriting } from "./practice-writing";
@@ -26,7 +28,9 @@ export default async function WritingPage({ searchParams }: PageProps<"/writing"
   const planItemParam = typeof sp.planItem === "string" ? sp.planItem : undefined;
   const planItem = planItemParam ? await getPlanItemForStudent(db, student.id, planItemParam) : null;
   const taskParam = sp.task === "TASK1" || sp.task === "TASK2" ? sp.task : undefined;
-  const [prompt, submissions] = await Promise.all([pickPracticePrompt(db, student.id, taskParam), listSubmissions(db, student.id)]);
+  const programme = await getProgramme(db, toStudentCtx(student));
+  const prefer = programme ? { taskType: programme.weekDef.writingTaskType, questionTypes: programme.weekDef.questionTypes } : undefined;
+  const [prompt, submissions] = await Promise.all([pickPracticePrompt(db, student.id, taskParam, prefer), listSubmissions(db, student.id)])
   const aiReady = isAiConfigured();
   const visual = prompt.visual ? Task1VisualSchema.safeParse(prompt.visual) : null;
   const withPlan = (task?: string) => {
@@ -82,7 +86,7 @@ export default async function WritingPage({ searchParams }: PageProps<"/writing"
               <li key={s.id}>
                 <Card>
                   <div className="flex flex-wrap items-center gap-2 text-sm">
-                    <Badge>{s.context === "DIAGNOSTIC" ? "Diagnostic" : "Practice"}</Badge>
+                    <Badge>{WRITING_CONTEXT_LABEL[s.context] ?? s.context}</Badge>
                     <Badge>{s.taskType === "TASK1" ? "Task 1" : "Task 2"}</Badge>
                     {s.evaluation ? (
                       <Badge tone="green">Estimated band ~{formatBand(s.evaluation.overallBand)}</Badge>

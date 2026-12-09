@@ -14,6 +14,8 @@ const LINKS = [
   { href: "/paragraphs", label: "Paragraph Lab" },
   { href: "/phrases", label: "Phrases" },
   { href: "/writing", label: "Writing" },
+  { href: "/mock", label: "Mock exam" },
+  { href: "/progress", label: "Progress" },
   { href: "/mistakes", label: "Mistake Bank" },
   { href: "/settings", label: "Settings" },
 ];

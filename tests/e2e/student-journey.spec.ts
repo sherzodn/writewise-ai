@@ -171,6 +171,44 @@ test("Phase 3: Task 1 visual, collocation SRS, Sentence Gym, Paragraph Lab, phra
   await expect(page.getByText(/Recent answers/)).toBeVisible();
 });
 
+test("Phase 4: programme week, progress and weekly report, timed mock exam with evaluation", async ({ page }) => {
+  await login(page);
+
+  // The programme started on the diagnostic day.
+  await expect(page.getByTestId("week-card")).toContainText("Day 1 of 90 · Week 1 of 13");
+
+  await nav(page, "Progress");
+  await expect(page.getByTestId("programme-card")).toContainText("Accuracy foundations");
+  await expect(page.getByTestId("skills-table")).toBeVisible();
+  await page.getByRole("link", { name: "So far" }).click();
+  await expect(page.getByRole("heading", { name: "Week 1 report" })).toBeVisible();
+  await expect(page.getByTestId("recommendations").getByRole("listitem").first()).toBeVisible();
+
+  await page.goto("/checkpoint");
+  await expect(page.getByText("Next checkpoint: day 30")).toBeVisible();
+
+  // Mock exam: one 60-minute window, Task 1 visual, both tasks, then evaluation.
+  await nav(page, "Mock exam");
+  await page.getByRole("button", { name: "Start the 60-minute mock exam" }).click();
+  await expect(page.getByTestId("mock-timer")).toHaveText(/^(60:00|59:\d\d)$/);
+  await expect(page.getByTestId("task1-visual")).toBeVisible();
+  await page.getByLabel("Your answer (Task 1)").fill(
+    "The graph shows how commuters travelled to work over a decade. Overall, car use declined while cycling became more popular, and the gap narrowed by the end of the period.",
+  );
+  await page.getByRole("tab", { name: /Task 2/ }).click();
+  await page.getByLabel("Your answer (Task 2)").fill(
+    "Many people believes that governments should spend more on libraries. In my opinion, libraries deserve priority because they give everyone free access to knowledge and quiet places to study.",
+  );
+  await page.getByRole("button", { name: "Submit both tasks" }).click();
+  await page.getByRole("button", { name: "Yes, submit" }).click();
+  await expect(page.getByRole("heading", { name: "Mock exam results" })).toBeVisible();
+  await expect(page.getByTestId("mock-band")).toHaveText("—");
+  await page.getByRole("button", { name: "Evaluate Task 1" }).click();
+  await expect(page.getByRole("button", { name: "Evaluate Task 2" })).toBeVisible({ timeout: 30_000 });
+  await page.getByRole("button", { name: "Evaluate Task 2" }).click();
+  await expect(page.getByTestId("mock-band")).toHaveText(/^~\d\.\d$/, { timeout: 30_000 });
+});
+
 test("dashboard is usable on a phone-sized screen @mobile", async ({ page }) => {
   await login(page);
   await expect(page.getByRole("heading", { name: "Today's plan" })).toBeVisible();
