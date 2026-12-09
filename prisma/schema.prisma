@@ -1,0 +1,506 @@
+// IELTS Writing Master — Phase 1 schema. See docs/ARCHITECTURE.md §3.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ───────────── Enums ─────────────
+
+enum Role {
+  STUDENT
+  ADMIN
+}
+
+enum LanguageMode {
+  BILINGUAL
+  ENGLISH_DOMINANT
+  IMMERSION
+}
+
+enum SkillCategory {
+  GRAMMAR
+  VOCABULARY
+  COLLOCATION
+  SENTENCE
+  PARAGRAPH
+  IELTS_CRITERION
+}
+
+enum MasteryState {
+  NOT_ASSESSED
+  BEGINNER
+  DEVELOPING
+  COMPETENT
+  STRONG
+  MASTERED
+}
+
+enum ExerciseType {
+  MULTIPLE_CHOICE
+  GAP_FILL
+  ERROR_CORRECTION
+}
+
+enum Cefr {
+  A2
+  B1
+  B2
+  C1
+}
+
+enum MistakeCategory {
+  GRAMMAR
+  VOCABULARY
+  COLLOCATION
+  SENTENCE_STRUCTURE
+  PUNCTUATION
+  COHERENCE
+  TASK_RESPONSE
+  TASK_ACHIEVEMENT
+}
+
+enum MistakeStatus {
+  ACTIVE
+  IMPROVING
+  RESOLVED
+}
+
+enum SessionKind {
+  DIAGNOSTIC
+  PRACTICE
+  MISTAKE_REVIEW
+  VOCAB_REVIEW
+  WRITING
+}
+
+enum AssessmentStatus {
+  IN_PROGRESS
+  COMPLETED
+}
+
+enum PlanActivity {
+  DIAGNOSTIC
+  VOCAB_SRS
+  COLLOCATIONS
+  GRAMMAR
+  SENTENCE
+  WRITING
+  MISTAKE_REVIEW
+}
+
+enum PlanItemStatus {
+  PENDING
+  DONE
+  SKIPPED
+}
+
+enum VocabStatus {
+  NEW
+  LEARNING
+  REVIEW
+  RELEARNING
+}
+
+enum ReviewQuality {
+  AGAIN
+  DIFFICULT
+  GOOD
+  EASY
+}
+
+enum WritingTaskType {
+  TASK1
+  TASK2
+}
+
+enum WritingContext {
+  DIAGNOSTIC
+  PRACTICE
+}
+
+enum WritingStatus {
+  AWAITING_EVALUATION
+  EVALUATED
+}
+
+// ───────────── Identity ─────────────
+
+model User {
+  id           String          @id @default(cuid())
+  email        String          @unique
+  passwordHash String
+  role         Role            @default(STUDENT)
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+  sessions     Session[]
+  profile      StudentProfile?
+}
+
+model Session {
+  id         String   @id @default(cuid())
+  tokenHash  String   @unique
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  lastUsedAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+model LoginAttempt {
+  id        String   @id @default(cuid())
+  email     String
+  success   Boolean
+  createdAt DateTime @default(now())
+
+  @@index([email, createdAt])
+}
+
+model StudentProfile {
+  id                    String       @id @default(cuid())
+  userId                String       @unique
+  user                  User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  displayName           String
+  targetBand            Decimal      @default(7.5) @db.Decimal(2, 1)
+  dailyMinutes          Int          @default(90)
+  languageMode          LanguageMode @default(BILINGUAL)
+  timezone              String       @default("Asia/Tashkent")
+  onboardedAt           DateTime?
+  diagnosticCompletedAt DateTime?
+  createdAt             DateTime     @default(now())
+  updatedAt             DateTime     @updatedAt
+
+  skills         StudentSkill[]
+  assessments    DiagnosticAssessment[]
+  studySessions  StudySession[]
+  attempts       ExerciseAttempt[]
+  vocabulary     StudentVocabulary[]
+  mistakes       Mistake[]
+  dailyPlans     DailyPlan[]
+  writing        WritingSubmission[]
+}
+
+// ───────────── Shared content ─────────────
+
+model Skill {
+  id                 String        @id @default(cuid())
+  code               String        @unique
+  category           SkillCategory
+  name               String
+  nameUz             String
+  description        String
+  ieltsImportance    Float
+  prerequisiteWeight Float
+  sortOrder          Int
+  practiceEnabled    Boolean       @default(true)
+
+  studentSkills StudentSkill[]
+  exercises     Exercise[]
+  planItems     DailyPlanItem[]
+  sessions      StudySession[]
+  mistakes      Mistake[]
+}
+
+model Exercise {
+  id                  String          @id // stable content ID, e.g. "gr-art-p01"
+  skillId             String
+  skill               Skill           @relation(fields: [skillId], references: [id])
+  subskill            String
+  type                ExerciseType
+  cefr                Cefr
+  difficulty          Int // 1..5
+  ieltsRelevance      String
+  estimatedSeconds    Int
+  objective           String
+  instructions        String
+  instructionsUz      String
+  prompt              String
+  options             Json? // string[] for MULTIPLE_CHOICE
+  answer              Json // { correctIndex } | { accepted: string[] }
+  explanation         String
+  explanationUz       String
+  distractorRationale Json? // string[] aligned with options
+  tags                String[]
+  groupKey            String // near-duplicate grouping
+  mistakeCategory     MistakeCategory
+  mistakeSubcategory  String
+  patternKey          String
+  mistakeTitle        String
+  isDiagnostic        Boolean         @default(false)
+  collocationId       String?
+  collocation         Collocation?    @relation(fields: [collocationId], references: [id])
+  contentVersion      Int             @default(1)
+  createdAt           DateTime        @default(now())
+  updatedAt           DateTime        @updatedAt
+
+  attempts ExerciseAttempt[]
+
+  @@index([skillId, isDiagnostic])
+  @@index([patternKey])
+}
+
+model Collocation {
+  id                  String     @id
+  phrase              String     @unique
+  pattern             String
+  meaning             String
+  uzbek               String
+  example             String
+  wrongAlternatives   String[]
+  topicTags           String[]
+  exercises           Exercise[]
+}
+
+model VocabularyItem {
+  id             String              @id
+  headword       String              @unique
+  partOfSpeech   String
+  cefr           Cefr
+  uzbek          String
+  definition     String
+  ipa            String?
+  example        String
+  gappedExample  String // example with "_____" in place of the headword form
+  acceptedForms  String[] // forms accepted in the gap (e.g. "fluctuated")
+  wordFamily     String[]
+  synonyms       Json // { word, note }[]
+  antonyms       String[]
+  collocations   String[]
+  commonErrors   String[]
+  topicTags      String[]
+  sortOrder      Int
+  students       StudentVocabulary[]
+}
+
+model WritingPrompt {
+  id           String              @id
+  taskType     WritingTaskType
+  questionType String
+  prompt       String
+  instructions String
+  minWords     Int
+  timeMinutes  Int
+  isDiagnostic Boolean             @default(false)
+  submissions  WritingSubmission[]
+}
+
+// ───────────── Student progress ─────────────
+
+model StudentSkill {
+  id              String       @id @default(cuid())
+  studentId       String
+  student         StudentProfile @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  skillId         String
+  skill           Skill        @relation(fields: [skillId], references: [id])
+  proficiency     Float?
+  evidenceCount   Int          @default(0)
+  distinctDays    Int          @default(0)
+  lastPracticeDay String? // local YYYY-MM-DD
+  recentScores    Float[]      @default([]) // newest last, max 10
+  masteryState    MasteryState @default(NOT_ASSESSED)
+  lastPracticedAt DateTime?
+  nextReviewAt    DateTime?
+  updatedAt       DateTime     @updatedAt
+  history         StudentSkillHistory[]
+
+  @@unique([studentId, skillId])
+  @@index([studentId])
+}
+
+model StudentSkillHistory {
+  id             String       @id @default(cuid())
+  studentSkillId String
+  studentSkill   StudentSkill @relation(fields: [studentSkillId], references: [id], onDelete: Cascade)
+  proficiency    Float
+  masteryState   MasteryState
+  recordedAt     DateTime     @default(now())
+
+  @@index([studentSkillId, recordedAt])
+}
+
+model DiagnosticAssessment {
+  id             String           @id @default(cuid())
+  studentId      String
+  student        StudentProfile   @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  status         AssessmentStatus @default(IN_PROGRESS)
+  studySessionId String           @unique
+  studySession   StudySession     @relation(fields: [studySessionId], references: [id], onDelete: Cascade)
+  resultSummary  Json?
+  startedAt      DateTime         @default(now())
+  completedAt    DateTime?
+
+  @@index([studentId])
+}
+
+model StudySession {
+  id              String           @id @default(cuid())
+  studentId       String
+  student         StudentProfile   @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  kind            SessionKind
+  skillId         String?
+  skill           Skill?           @relation(fields: [skillId], references: [id])
+  patternKey      String? // for MISTAKE_REVIEW sessions targeting one pattern
+  exerciseIds     String[] // ordered selection fixed at session start
+  dailyPlanItemId String?
+  dailyPlanItem   DailyPlanItem?   @relation(fields: [dailyPlanItemId], references: [id], onDelete: SetNull)
+  startedAt       DateTime         @default(now())
+  completedAt     DateTime?
+  attempts        ExerciseAttempt[]
+  assessment      DiagnosticAssessment?
+
+  @@index([studentId, startedAt])
+}
+
+model ExerciseAttempt {
+  id             String         @id @default(cuid())
+  studentId      String
+  student        StudentProfile @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  exerciseId     String
+  exercise       Exercise       @relation(fields: [exerciseId], references: [id])
+  studySessionId String
+  studySession   StudySession   @relation(fields: [studySessionId], references: [id], onDelete: Cascade)
+  response       Json
+  isCorrect      Boolean
+  score          Float
+  timeSpentMs    Int?
+  createdAt      DateTime       @default(now())
+  occurrences    MistakeOccurrence[]
+
+  @@unique([studySessionId, exerciseId])
+  @@index([studentId, createdAt])
+  @@index([studentId, exerciseId])
+}
+
+model StudentVocabulary {
+  id                 String         @id @default(cuid())
+  studentId          String
+  student            StudentProfile @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  vocabularyItemId   String
+  vocabularyItem     VocabularyItem @relation(fields: [vocabularyItemId], references: [id])
+  status             VocabStatus    @default(NEW)
+  intervalDays       Float          @default(0)
+  ease               Float          @default(2.5)
+  dueAt              DateTime
+  consecutiveCorrect Int            @default(0)
+  lapses             Int            @default(0)
+  reviewCount        Int            @default(0)
+  lastQuality        ReviewQuality?
+  lastReviewedAt     DateTime?
+  createdAt          DateTime       @default(now())
+  reviews            VocabularyReview[]
+
+  @@unique([studentId, vocabularyItemId])
+  @@index([studentId, dueAt])
+}
+
+model VocabularyReview {
+  id                  String            @id @default(cuid())
+  studentVocabularyId String
+  studentVocabulary   StudentVocabulary @relation(fields: [studentVocabularyId], references: [id], onDelete: Cascade)
+  response            String
+  wasCorrect          Boolean
+  quality             ReviewQuality
+  intervalBefore      Float
+  intervalAfter       Float
+  reviewedAt          DateTime          @default(now())
+
+  @@index([studentVocabularyId, reviewedAt])
+}
+
+model Mistake {
+  id              String          @id @default(cuid())
+  studentId       String
+  student         StudentProfile  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  skillId         String?
+  skill           Skill?          @relation(fields: [skillId], references: [id])
+  patternKey      String
+  category        MistakeCategory
+  subcategory     String
+  title           String
+  explanation     String
+  explanationUz   String
+  severity        Int             @default(2) // 1 minor .. 3 serious
+  occurrenceCount Int             @default(0)
+  correctStreak   Int             @default(0)
+  status          MistakeStatus   @default(ACTIVE)
+  firstSeenAt     DateTime        @default(now())
+  lastSeenAt      DateTime        @default(now())
+  occurrences     MistakeOccurrence[]
+
+  @@unique([studentId, patternKey])
+  @@index([studentId, status])
+}
+
+model MistakeOccurrence {
+  id                  String             @id @default(cuid())
+  mistakeId           String
+  mistake             Mistake            @relation(fields: [mistakeId], references: [id], onDelete: Cascade)
+  exerciseAttemptId   String?
+  exerciseAttempt     ExerciseAttempt?   @relation(fields: [exerciseAttemptId], references: [id], onDelete: SetNull)
+  writingSubmissionId String?
+  writingSubmission   WritingSubmission? @relation(fields: [writingSubmissionId], references: [id], onDelete: SetNull)
+  originalText        String
+  correctedText       String
+  occurredAt          DateTime           @default(now())
+
+  @@index([mistakeId, occurredAt])
+}
+
+model DailyPlan {
+  id            String          @id @default(cuid())
+  studentId     String
+  student       StudentProfile  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  planDate      String // local YYYY-MM-DD
+  budgetMinutes Int
+  totalMinutes  Int
+  policyVersion String
+  generatedAt   DateTime        @default(now())
+  items         DailyPlanItem[]
+
+  @@unique([studentId, planDate])
+}
+
+model DailyPlanItem {
+  id            String         @id @default(cuid())
+  planId        String
+  plan          DailyPlan      @relation(fields: [planId], references: [id], onDelete: Cascade)
+  position      Int
+  activity      PlanActivity
+  skillId       String?
+  skill         Skill?         @relation(fields: [skillId], references: [id])
+  patternKey    String?
+  minutes       Int
+  priorityScore Float?
+  reason        String
+  reasonUz      String
+  status        PlanItemStatus @default(PENDING)
+  completedAt   DateTime?
+  sessions      StudySession[]
+
+  @@index([planId])
+}
+
+model WritingSubmission {
+  id             String          @id @default(cuid())
+  studentId      String
+  student        StudentProfile  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  promptId       String
+  prompt         WritingPrompt   @relation(fields: [promptId], references: [id])
+  promptSnapshot String // exact prompt text the student answered
+  taskType       WritingTaskType
+  context        WritingContext
+  response       String
+  wordCount      Int
+  timeSpentSec   Int?
+  status         WritingStatus   @default(AWAITING_EVALUATION)
+  createdAt      DateTime        @default(now())
+  occurrences    MistakeOccurrence[]
+
+  @@index([studentId, createdAt])
+}
