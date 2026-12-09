@@ -126,6 +126,51 @@ test("full Phase 1 journey: diagnostic → plan → practice → Mistake Bank �
   await expect(page).toHaveURL(/\/login$/);
 });
 
+test("Phase 3: Task 1 visual, collocation SRS, Sentence Gym, Paragraph Lab, phrase library", async ({ page }) => {
+  await login(page);
+
+  // Task 1: the chart is rendered from the prompt's data.
+  await nav(page, "Writing");
+  await page.getByRole("link", { name: "Task 1 (visual)" }).click();
+  await expect(page.getByText("IELTS Academic Writing Task 1")).toBeVisible();
+  await expect(page.getByTestId("task1-visual")).toBeVisible();
+
+  // Collocation SRS: type the missing collocate.
+  await nav(page, "Collocations");
+  await expect(page.getByText("1 / 5")).toBeVisible();
+  await page.getByLabel("Missing word").fill("do");
+  await page.getByRole("button", { name: "Check", exact: true }).click();
+  await expect(page.getByText(/common learner error/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Good" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Again" }).click();
+  await expect(page.getByText("2 / 5")).toBeVisible();
+
+  // Sentence Gym (fake AI provider in E2E), focused on hedging via the phrase library link.
+  await nav(page, "Phrases");
+  await expect(page.getByRole("heading", { name: /Describing trends/ })).toBeVisible();
+  await page.getByRole("link", { name: "Task 2" }).click();
+  await expect(page.getByRole("heading", { name: /Describing trends/ })).toHaveCount(0);
+  await page.locator("section").filter({ hasText: "Hedging and qualifying claims" }).getByRole("link", { name: "Practise in the Sentence Gym" }).click();
+  await expect(page.getByTestId("open-task-prompt")).toContainText("Old people cannot use technology");
+  await page.getByLabel("Your answer").fill("Old people.");
+  await page.getByRole("button", { name: "Check my answer" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "Write at least 8 words" })).toBeVisible();
+  await page.getByLabel("Your answer").fill("Older people tend to find new technology harder to use than younger people do.");
+  await page.getByRole("button", { name: "Check my answer" }).click();
+  await expect(page.getByTestId("open-verdict")).toHaveText("Meets the goal");
+  await expect(page.getByText("See a model answer")).toBeVisible();
+
+  // Paragraph Lab: guided mode builds one paragraph from its parts.
+  await nav(page, "Paragraph Lab");
+  await page.getByLabel("Topic sentence").fill("The line graph compares how many daily commuter trips were made by car, bus and bicycle in Greenford over twenty years.");
+  await page.getByLabel("Explanation").fill("Overall, cars stayed the most popular way to travel to work, although their use fell after reaching a peak in 2008.");
+  await page.getByLabel("Example or evidence").fill("At the same time, bus journeys recovered after 2008, while cycling grew in every period and became far more common.");
+  await page.getByLabel(/Link \/ concluding sentence/).fill("In short, commuters gradually moved towards greener transport.");
+  await page.getByRole("button", { name: "Check my answer" }).click();
+  await expect(page.getByTestId("open-verdict")).toHaveText("Meets the goal");
+  await expect(page.getByText(/Recent answers/)).toBeVisible();
+});
+
 test("dashboard is usable on a phone-sized screen @mobile", async ({ page }) => {
   await login(page);
   await expect(page.getByRole("heading", { name: "Today's plan" })).toBeVisible();
