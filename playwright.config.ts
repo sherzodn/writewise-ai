@@ -27,6 +27,6 @@ export default defineConfig({
     reuseExistingServer: false,
     timeout: 180_000,
     // The deterministic fake LLM keeps E2E free, offline and repeatable.
-    env: { DATABASE_URL: testDbUrl, LLM_PROVIDER: "fake" },
+    env: { DATABASE_URL: testDbUrl, LLM_PROVIDER: "fake", NEXT_DIST_DIR: ".next-e2e" },
   },
 });
