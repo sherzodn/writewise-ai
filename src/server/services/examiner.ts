@@ -11,7 +11,7 @@ import {
 import { localDay } from "@/domain/dates";
 import { describeVisual, Task1VisualSchema } from "@/domain/task1-visual";
 import type { Db } from "@/server/db";
-import { getProvider, LlmError, PROMPTS, promptHash, type LlmProvider } from "@/server/ai";
+import { buildManualPrompt, getProvider, LlmError, MANUAL_PROVIDER, PROMPTS, promptHash, type LlmProvider } from "@/server/ai";
 import type { AIFeature, AIUsageStatus, MistakeCategory, Prisma } from "@/generated/prisma/client";
 import { recordMistake, recordPatternSuccess } from "./mistakes";
 import { recordSkillObservation } from "./skills";
@@ -45,6 +45,25 @@ export const AI_POLICY = {
 interface Opts {
   provider?: LlmProvider;
   now?: Date;
+}
+
+/** Retries make sense only for a live model; a pasted reply would just be read again. */
+export function attemptsFor(provider: LlmProvider): number {
+  return provider.singleShot ? 1 : AI_POLICY.maxAttempts;
+}
+
+/** Manual mode: tell the student why the pasted reply was not usable instead of a generic failure. */
+export function pastedReplyError(issues: string[]): ServiceError {
+  const detail = issues.length ? ` (${issues.slice(0, 3).join("; ")})` : "";
+  return new ServiceError(
+    "INVALID",
+    `Claude's reply could not be used${detail}. Copy the prompt again, paste it into a new Claude chat, and paste back the complete reply.`,
+  );
+}
+
+/** Manual mode costs nothing, so it has no daily budget. */
+function isManual(provider: LlmProvider): boolean {
+  return provider.name === MANUAL_PROVIDER;
 }
 
 // ───────────── Prompt versions ─────────────
@@ -209,8 +228,9 @@ export async function evaluateSubmission(db: Db, student: StudentCtx, submission
   if (!sub) throw new ServiceError("NOT_FOUND", "Submission not found");
   if (sub.status === "EVALUATED") throw new ServiceError("CONFLICT", "This text has already been evaluated.");
 
+  const provider = opts.provider ?? getProvider("examiner");
   const usage = await aiUsageToday(db, student, now);
-  if (usage.evaluations >= usage.evaluationsLimit) {
+  if (!isManual(provider) && usage.evaluations >= usage.evaluationsLimit) {
     throw new ServiceError("LIMIT", `Daily AI evaluation limit reached (${usage.evaluationsLimit}). Try again tomorrow.`);
   }
 
@@ -227,15 +247,15 @@ export async function evaluateSubmission(db: Db, student: StudentCtx, submission
   });
   if (claimed.count === 0) throw new ServiceError("CONFLICT", "An evaluation of this text is already in progress.");
 
-  const provider = opts.provider ?? getProvider();
   const prompt = PROMPTS.examiner;
   try {
     const catalogue = await patternCatalogue(db);
     const user = buildEvaluationRequest(sub, sub.prompt, catalogue);
     let checked: CheckedEvaluation | null = null;
     let model = provider.model;
+    let issues: string[] = [];
 
-    for (let attempt = 1; attempt <= AI_POLICY.maxAttempts && !checked; attempt++) {
+    for (let attempt = 1; attempt <= attemptsFor(provider) && !checked; attempt++) {
       const base = { studentId: student.id, feature: "WRITING_EVALUATION" as const, provider, promptVersionId: prompt.id, writingSubmissionId: sub.id, attempt, day };
       try {
         const res = await provider.generateJson({ system: prompt.text, user, schema: WireEvaluationSchema, maxTokens: AI_POLICY.evaluationMaxTokens });
@@ -245,10 +265,12 @@ export async function evaluateSubmission(db: Db, student: StudentCtx, submission
           checked = result.value;
           await logUsage(db, { ...base, model, status: "SUCCESS", usage: res.usage, latencyMs: res.latencyMs });
         } else {
+          issues = result.issues;
           await logUsage(db, { ...base, model, status: "INVALID_OUTPUT", usage: res.usage, latencyMs: res.latencyMs, errorMessage: result.issues.join("; ") });
         }
       } catch (e) {
         if (!(e instanceof LlmError)) throw e;
+        issues = [e.message];
         const status: AIUsageStatus = e.kind === "REFUSED" ? "REFUSED" : e.kind === "TRUNCATED" ? "INVALID_OUTPUT" : "ERROR";
         await logUsage(db, { ...base, model: e.model, status, usage: e.usage, errorMessage: `${e.kind}: ${e.message}` });
         // Only malformed / truncated output is worth retrying; the SDK already retries transport errors.
@@ -256,7 +278,7 @@ export async function evaluateSubmission(db: Db, student: StudentCtx, submission
       }
     }
 
-    if (!checked) throw new ServiceError("UNAVAILABLE", PUBLIC_FAILURE);
+    if (!checked) throw isManual(provider) ? pastedReplyError(issues) : new ServiceError("UNAVAILABLE", PUBLIC_FAILURE);
     return await persistEvaluation(db, student, sub, checked, { provider: provider.name, model, promptVersionId: prompt.id, now, day, catalogue });
   } catch (e) {
     await db.writingSubmission.updateMany({
@@ -392,16 +414,18 @@ export async function listEvaluationSummaries(db: Db, studentId: string, take = 
   });
 }
 
+/** Manual mode: the prompt the student pastes into their own Claude chat to evaluate this submission. */
+export async function evaluationManualPrompt(db: Db, student: StudentCtx, submissionId: string): Promise<string> {
+  const sub = await db.writingSubmission.findFirst({ where: { id: submissionId, studentId: student.id }, include: { prompt: true } });
+  if (!sub) throw new ServiceError("NOT_FOUND", "Submission not found");
+  if (sub.status === "EVALUATED") throw new ServiceError("CONFLICT", "This text has already been evaluated.");
+  const user = buildEvaluationRequest(sub, sub.prompt, await patternCatalogue(db));
+  return buildManualPrompt({ system: PROMPTS.examiner.text, user, schema: WireEvaluationSchema });
+}
+
 // ───────────── Revision workflow ─────────────
 
-export async function submitRevision(
-  db: Db,
-  student: StudentCtx,
-  input: { feedbackId: string; revisedText: string },
-  opts: Opts = {},
-) {
-  const now = opts.now ?? new Date();
-  const day = localDay(now, student.timezone);
+async function prepareRevision(db: Db, student: StudentCtx, input: { feedbackId: string; revisedText: string }) {
   const revisedText = input.revisedText.trim();
   if (revisedText.length < 3) throw new ServiceError("INVALID", "Write your revised version first.");
   if (revisedText.length > AI_POLICY.maxRevisionChars) throw new ServiceError("INVALID", "The revision is too long.");
@@ -411,14 +435,6 @@ export async function submitRevision(
     include: { revisions: { where: { verdict: "FIXED" }, take: 1 } },
   });
   if (!fb) throw new ServiceError("NOT_FOUND", "Feedback item not found");
-
-  const usage = await aiUsageToday(db, student, now);
-  if (usage.revisionChecks >= usage.revisionChecksLimit) {
-    throw new ServiceError("LIMIT", `Daily revision-check limit reached (${usage.revisionChecksLimit}). Try again tomorrow.`);
-  }
-
-  const provider = opts.provider ?? getProvider();
-  const prompt = PROMPTS.revision;
   const user = [
     `Problem category: ${fb.category}`,
     `Identified problem: ${fb.explanation}`,
@@ -432,9 +448,35 @@ export async function submitRevision(
     revisedText,
     "</student_revision>",
   ].join("\n");
+  return { fb, revisedText, user };
+}
+
+/** Manual mode: the prompt the student pastes into their own Claude chat to check one revision. */
+export async function revisionManualPrompt(db: Db, student: StudentCtx, input: { feedbackId: string; revisedText: string }): Promise<string> {
+  const { user } = await prepareRevision(db, student, input);
+  return buildManualPrompt({ system: PROMPTS.revision.text, user, schema: WireRevisionSchema });
+}
+
+export async function submitRevision(
+  db: Db,
+  student: StudentCtx,
+  input: { feedbackId: string; revisedText: string },
+  opts: Opts = {},
+) {
+  const now = opts.now ?? new Date();
+  const day = localDay(now, student.timezone);
+  const { fb, revisedText, user } = await prepareRevision(db, student, input);
+
+  const provider = opts.provider ?? getProvider("light");
+  const usage = await aiUsageToday(db, student, now);
+  if (!isManual(provider) && usage.revisionChecks >= usage.revisionChecksLimit) {
+    throw new ServiceError("LIMIT", `Daily revision-check limit reached (${usage.revisionChecksLimit}). Try again tomorrow.`);
+  }
+  const prompt = PROMPTS.revision;
 
   let verdict: { verdict: "FIXED" | "PARTIALLY_FIXED" | "NOT_FIXED"; comment: string } | null = null;
-  for (let attempt = 1; attempt <= AI_POLICY.maxAttempts && !verdict; attempt++) {
+  let issues: string[] = [];
+  for (let attempt = 1; attempt <= attemptsFor(provider) && !verdict; attempt++) {
     const base = { studentId: student.id, feature: "REVISION_CHECK" as const, provider, promptVersionId: prompt.id, attempt, day };
     try {
       const res = await provider.generateJson({ system: prompt.text, user, schema: WireRevisionSchema, maxTokens: AI_POLICY.revisionMaxTokens });
@@ -443,15 +485,20 @@ export async function submitRevision(
         verdict = { verdict: parsed.data.verdict, comment: parsed.data.comment.trim() };
         await logUsage(db, { ...base, model: res.model, status: "SUCCESS", usage: res.usage, latencyMs: res.latencyMs });
       } else {
+        issues = parsed.success ? ["empty comment"] : parsed.error.issues.slice(0, 3).map((i) => `${i.path.join(".")}: ${i.message}`);
         await logUsage(db, { ...base, model: res.model, status: "INVALID_OUTPUT", usage: res.usage, latencyMs: res.latencyMs, errorMessage: "revision schema mismatch" });
       }
     } catch (e) {
       if (!(e instanceof LlmError)) throw e;
+      issues = [e.message];
       await logUsage(db, { ...base, model: e.model, status: e.kind === "REFUSED" ? "REFUSED" : "ERROR", usage: e.usage, errorMessage: `${e.kind}: ${e.message}` });
       if (e.kind !== "TRUNCATED") break;
     }
   }
-  if (!verdict) throw new ServiceError("UNAVAILABLE", "Your revision could not be checked right now. Please try again later.");
+  if (!verdict) {
+    if (isManual(provider)) throw pastedReplyError(issues);
+    throw new ServiceError("UNAVAILABLE", "Your revision could not be checked right now. Please try again later.");
+  }
 
   return db.$transaction(async (tx) => {
     const revision = await tx.writingRevision.create({

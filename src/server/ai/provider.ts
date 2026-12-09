@@ -44,6 +44,8 @@ export class LlmError extends Error {
 export interface LlmProvider {
   readonly name: string;
   readonly model: string;
+  /** True when a second attempt cannot produce a different reply (manual paste): no retry. */
+  readonly singleShot?: boolean;
   generateJson(req: JsonRequest): Promise<JsonResult>;
 }
 

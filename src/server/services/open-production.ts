@@ -16,8 +16,8 @@ import {
 import { genericPattern } from "@/domain/writing-evaluation";
 import { recentMean } from "@/domain/mastery";
 import { localDay } from "@/domain/dates";
-import { getProvider, isAiConfigured, LlmError, PROMPTS, type LlmProvider } from "@/server/ai";
-import { AI_POLICY, aiUsageToday, logUsage, patternCatalogue, type CatalogueEntry } from "./examiner";
+import { aiMode, buildManualPrompt, getProvider, LlmError, MANUAL_PROVIDER, PROMPTS, type LlmProvider } from "@/server/ai";
+import { AI_POLICY, aiUsageToday, attemptsFor, logUsage, pastedReplyError, patternCatalogue, type CatalogueEntry } from "./examiner";
 import { recordMistake } from "./mistakes";
 import { recordSkillObservation } from "./skills";
 import { ServiceError, type StudentCtx } from "./types";
@@ -65,7 +65,7 @@ export interface OpenResultDTO {
 
 /** Sentence Gym / Paragraph Lab need a configured AI provider and published tasks. */
 export async function openAvailability(db: Db) {
-  if (!isAiConfigured()) return { gym: false, lab: false };
+  if (aiMode() === "off") return { gym: false, lab: false };
   const [gym, lab] = await Promise.all([
     db.openTask.count({ where: { kind: { in: AREA_KINDS.gym as DbOpenTaskKind[] } } }),
     db.openTask.count({ where: { kind: "PARAGRAPH" } }),
@@ -168,6 +168,8 @@ function buildOpenRequest(
   rubric: RubricItem[],
   response: string,
   catalogue: Map<string, CatalogueEntry>,
+  /** False for manual prompts: the student sees that text, and model answers stay hidden until after the attempt. */
+  includeReference = true,
 ) {
   const required = (task.requiredAny as string[][]).map((g) => g.join(" / "));
   return [
@@ -185,10 +187,14 @@ function buildOpenRequest(
     ...rubric.map((r) => `- ${r.id}: ${r.label} — ${r.description}`),
     "</rubric>",
     "",
-    "<reference_answer>",
-    task.modelAnswers[0],
-    "</reference_answer>",
-    `Also acceptable: ${task.acceptableVariations.join("; ") || "any accurate, natural answer"}`,
+    ...(includeReference
+      ? [
+          "<reference_answer>",
+          task.modelAnswers[0],
+          "</reference_answer>",
+          `Also acceptable: ${task.acceptableVariations.join("; ") || "any accurate, natural answer"}`,
+        ]
+      : ["<reference_answer>(not provided: judge the answer against the rubric alone)</reference_answer>"]),
     `Typical weaknesses to look for: ${task.commonWeaknesses.join("; ")}`,
     "",
     "<student_answer>",
@@ -202,15 +208,8 @@ function buildOpenRequest(
 
 const PUBLIC_FAILURE = "Your answer could not be marked right now. It has not been saved; please try again in a moment.";
 
-/** Mark one open answer with the AI, then store it and feed the skill profile and Mistake Bank. */
-export async function submitOpenAttempt(
-  db: Db,
-  student: StudentCtx,
-  input: { taskId: string; response: string; planItemId?: string },
-  opts: { provider?: LlmProvider; now?: Date } = {},
-): Promise<OpenResultDTO> {
-  const now = opts.now ?? new Date();
-  const day = localDay(now, student.timezone);
+/** Shared by API and manual marking: pre-check (no AI, no budget) and plan-item ownership. */
+async function prepareOpenAttempt(db: Db, student: StudentCtx, input: { taskId: string; response: string; planItemId?: string }) {
   const response = input.response.trim();
   if (response.length > MAX_OPEN_CHARS) throw new ServiceError("INVALID", "Your answer is too long.");
 
@@ -227,20 +226,42 @@ export async function submitOpenAttempt(
     planItemId = progress.item.id;
   }
 
+  return { task, response, planItemId, rubric: task.rubric as unknown as RubricItem[] };
+}
+
+/** Manual mode: the prompt the student pastes into their own Claude chat (pre-check first; no model answer inside). */
+export async function openManualPrompt(db: Db, student: StudentCtx, input: { taskId: string; response: string; planItemId?: string }): Promise<string> {
+  const { task, response, rubric } = await prepareOpenAttempt(db, student, input);
+  const user = buildOpenRequest(task, rubric, response, await patternCatalogue(db), false);
+  return buildManualPrompt({ system: PROMPTS.open.text, user, schema: WireOpenSchema });
+}
+
+/** Mark one open answer with the AI, then store it and feed the skill profile and Mistake Bank. */
+export async function submitOpenAttempt(
+  db: Db,
+  student: StudentCtx,
+  input: { taskId: string; response: string; planItemId?: string },
+  opts: { provider?: LlmProvider; now?: Date } = {},
+): Promise<OpenResultDTO> {
+  const now = opts.now ?? new Date();
+  const day = localDay(now, student.timezone);
+  const { task, response, planItemId, rubric } = await prepareOpenAttempt(db, student, input);
+
+  const provider = opts.provider ?? getProvider("light");
+  const manual = provider.name === MANUAL_PROVIDER;
   const usage = await aiUsageToday(db, student, now);
-  if (usage.openChecks >= usage.openChecksLimit) {
+  if (!manual && usage.openChecks >= usage.openChecksLimit) {
     throw new ServiceError("LIMIT", `Daily AI marking limit reached (${usage.openChecksLimit}). Closed practice is still available today.`);
   }
 
-  const rubric = task.rubric as unknown as RubricItem[];
-  const provider = opts.provider ?? getProvider();
   const prompt = PROMPTS.open;
   const catalogue = await patternCatalogue(db);
-  const user = buildOpenRequest(task, rubric, response, catalogue);
+  const user = buildOpenRequest(task, rubric, response, catalogue, !manual);
 
   let checked: CheckedOpenEvaluation | null = null;
   let model = provider.model;
-  for (let attempt = 1; attempt <= AI_POLICY.maxAttempts && !checked; attempt++) {
+  let issues: string[] = [];
+  for (let attempt = 1; attempt <= attemptsFor(provider) && !checked; attempt++) {
     const base = { studentId: student.id, feature: "OPEN_PRODUCTION" as const, provider, promptVersionId: prompt.id, attempt, day };
     try {
       const res = await provider.generateJson({ system: prompt.text, user, schema: WireOpenSchema, maxTokens: AI_POLICY.openMaxTokens });
@@ -250,16 +271,18 @@ export async function submitOpenAttempt(
         checked = result.value;
         await logUsage(db, { ...base, model, status: "SUCCESS", usage: res.usage, latencyMs: res.latencyMs });
       } else {
+        issues = result.issues;
         await logUsage(db, { ...base, model, status: "INVALID_OUTPUT", usage: res.usage, latencyMs: res.latencyMs, errorMessage: result.issues.join("; ") });
       }
     } catch (e) {
       if (!(e instanceof LlmError)) throw e;
+      issues = [e.message];
       const status = e.kind === "REFUSED" ? "REFUSED" : e.kind === "TRUNCATED" ? "INVALID_OUTPUT" : "ERROR";
       await logUsage(db, { ...base, model: e.model, status, usage: e.usage, errorMessage: `${e.kind}: ${e.message}` });
       if (e.kind !== "TRUNCATED") break;
     }
   }
-  if (!checked) throw new ServiceError("UNAVAILABLE", PUBLIC_FAILURE);
+  if (!checked) throw manual ? pastedReplyError(issues) : new ServiceError("UNAVAILABLE", PUBLIC_FAILURE);
   const ev = checked;
 
   const skills = await db.skill.findMany({ select: { id: true, code: true } });
