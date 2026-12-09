@@ -93,12 +93,21 @@ test("full Phase 1 journey: diagnostic → plan → practice → Mistake Bank �
   await page.getByRole("button", { name: "Again" }).click();
   await expect(page.getByText("2 / 8")).toBeVisible();
 
-  // Writing practice saves a submission.
+  // Writing practice saves a submission, the AI examiner (fake provider in E2E) evaluates it, the student revises.
   await nav(page, "Writing");
   await page.getByLabel("Your response").fill(Array(30).fill("Students should contribute to the cost of their studies.").join(" "));
   await page.getByRole("button", { name: "Submit writing" }).click();
   await expect(page.getByText(/Saved \(270 words\)/)).toBeVisible();
-  await expect(page.getByText("Awaiting AI evaluation (Phase 2)").first()).toBeVisible();
+  await page.getByRole("button", { name: "Evaluate with AI examiner" }).click();
+  await expect(page.getByTestId("overall-band")).toHaveText("~6.0");
+  await expect(page.getByText(/not an official IELTS result/)).toBeVisible();
+  await expect(page.getByRole("heading", { name: "The four criteria" })).toBeVisible();
+  const item = page.getByTestId("feedback-item").first();
+  await item.getByLabel("Your revision").fill("Students should pay part of the cost of their own studies.");
+  await item.getByRole("button", { name: "Check my revision" }).click();
+  await expect(item.getByText("The revision corrects the original problem.")).toBeVisible();
+  await nav(page, "Writing");
+  await expect(page.getByText("Estimated band ~6.0").first()).toBeVisible();
 
   // Settings: switch to immersion → Uzbek disappears from practice.
   await nav(page, "Settings");
