@@ -1,0 +1,70 @@
+import type { Db } from "@/server/db";
+import { ServiceError, type StudentCtx } from "./types";
+
+export const MAX_WRITING_CHARS = 8000;
+
+export function countWords(text: string): number {
+  const t = text.trim();
+  return t ? t.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length : 0;
+}
+
+/** The practice prompt the student has used least (then oldest use), for variety. */
+export async function pickPracticePrompt(db: Db, studentId: string) {
+  const [prompts, subs] = await Promise.all([
+    db.writingPrompt.findMany({ where: { isDiagnostic: false }, orderBy: { id: "asc" } }),
+    db.writingSubmission.findMany({ where: { studentId }, select: { promptId: true, createdAt: true } }),
+  ]);
+  if (!prompts.length) throw new ServiceError("NOT_FOUND", "No writing prompts available");
+  const stats = new Map<string, { n: number; last: number }>();
+  for (const s of subs) {
+    const st = stats.get(s.promptId) ?? { n: 0, last: 0 };
+    st.n += 1;
+    st.last = Math.max(st.last, s.createdAt.getTime());
+    stats.set(s.promptId, st);
+  }
+  return [...prompts].sort((a, b) => {
+    const sa = stats.get(a.id) ?? { n: 0, last: 0 };
+    const sb = stats.get(b.id) ?? { n: 0, last: 0 };
+    return sa.n - sb.n || sa.last - sb.last || a.id.localeCompare(b.id);
+  })[0];
+}
+
+export async function submitPracticeWriting(
+  db: Db,
+  student: StudentCtx,
+  input: { promptId: string; response: string; timeSpentSec?: number; planItemId?: string },
+  now = new Date(),
+) {
+  const prompt = await db.writingPrompt.findUnique({ where: { id: input.promptId } });
+  if (!prompt || prompt.isDiagnostic) throw new ServiceError("NOT_FOUND", "Prompt not found");
+  const wordCount = countWords(input.response);
+  if (wordCount < 20) throw new ServiceError("INVALID", "Write at least 20 words before submitting");
+  if (input.response.length > MAX_WRITING_CHARS) throw new ServiceError("INVALID", "Text is too long");
+
+  return db.$transaction(async (tx) => {
+    if (input.planItemId) {
+      const item = await tx.dailyPlanItem.findFirst({
+        where: { id: input.planItemId, plan: { studentId: student.id }, activity: "WRITING" },
+      });
+      if (!item) throw new ServiceError("NOT_FOUND", "Plan item not found");
+      await tx.dailyPlanItem.update({ where: { id: item.id }, data: { status: "DONE", completedAt: now } });
+    }
+    return tx.writingSubmission.create({
+      data: {
+        studentId: student.id,
+        promptId: prompt.id,
+        promptSnapshot: prompt.prompt,
+        taskType: prompt.taskType,
+        context: "PRACTICE",
+        response: input.response,
+        wordCount,
+        timeSpentSec: input.timeSpentSec,
+        createdAt: now,
+      },
+    });
+  });
+}
+
+export async function listSubmissions(db: Db, studentId: string) {
+  return db.writingSubmission.findMany({ where: { studentId }, orderBy: { createdAt: "desc" }, take: 20 });
+}
