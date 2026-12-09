@@ -1,0 +1,23 @@
+import type { SkillContent } from "./schema";
+
+export const SKILLS: SkillContent[] = [
+  // Grammar topics
+  { code: "grammar.articles", category: "GRAMMAR", name: "Articles", nameUz: "Artikllar (a/an/the)", description: "Choosing a, an, the or no article, including 'the number of' and superlatives.", ieltsImportance: 0.8, prerequisiteWeight: 0.8, sortOrder: 10, practiceEnabled: true },
+  { code: "grammar.verb_tenses", category: "GRAMMAR", name: "Verb tenses for data and argument", nameUz: "Fe'l zamonlari", description: "Past simple for finished periods, present perfect for unfinished time, future forms for projections.", ieltsImportance: 0.9, prerequisiteWeight: 0.9, sortOrder: 11, practiceEnabled: true },
+  { code: "grammar.subject_verb_agreement", category: "GRAMMAR", name: "Subject–verb agreement", nameUz: "Ega va kesim moslashuvi", description: "Matching verbs with their head noun, including 'the number of', 'one of' and uncountable nouns.", ieltsImportance: 0.8, prerequisiteWeight: 0.9, sortOrder: 12, practiceEnabled: true },
+  { code: "grammar.prepositions", category: "GRAMMAR", name: "Prepositions", nameUz: "Predloglar", description: "Prepositions for trends (rise by/to/from), time, and dependent prepositions after verbs, nouns and adjectives.", ieltsImportance: 0.7, prerequisiteWeight: 0.6, sortOrder: 13, practiceEnabled: true },
+  { code: "grammar.relative_clauses", category: "GRAMMAR", name: "Relative clauses", nameUz: "Nisbiy ergash gaplar", description: "Defining and non-defining relative clauses with who, which, whose, where and that.", ieltsImportance: 0.7, prerequisiteWeight: 0.6, sortOrder: 14, practiceEnabled: true },
+  { code: "grammar.passive_voice", category: "GRAMMAR", name: "Passive voice", nameUz: "Majhul nisbat", description: "Forming the passive accurately, especially for Task 1 process diagrams.", ieltsImportance: 0.7, prerequisiteWeight: 0.5, sortOrder: 15, practiceEnabled: true },
+  // Lexis
+  { code: "vocabulary.active_recall", category: "VOCABULARY", name: "Active academic vocabulary", nameUz: "Faol akademik lug'at", description: "Recalling and using precise academic words in context.", ieltsImportance: 0.8, prerequisiteWeight: 0.7, sortOrder: 20, practiceEnabled: true },
+  { code: "collocation.academic", category: "COLLOCATION", name: "Collocations", nameUz: "Kollokatsiyalar (so'z birikmalari)", description: "Natural word partnerships such as 'pose a threat' and 'draw a conclusion'.", ieltsImportance: 0.8, prerequisiteWeight: 0.6, sortOrder: 21, practiceEnabled: true },
+  // Sentence & paragraph
+  { code: "sentence.construction", category: "SENTENCE", name: "Sentence construction", nameUz: "Gap tuzish", description: "Complete sentences, combining ideas accurately, punctuation with linkers, and concision.", ieltsImportance: 0.9, prerequisiteWeight: 0.8, sortOrder: 30, practiceEnabled: true },
+  { code: "paragraph.development", category: "PARAGRAPH", name: "Paragraph development", nameUz: "Paragraf tuzish", description: "Topic sentence, explanation, support and logical connection. AI-evaluated from Phase 2.", ieltsImportance: 0.9, prerequisiteWeight: 0.7, sortOrder: 40, practiceEnabled: false },
+  // IELTS criteria (assessed only from evaluated writing — Phase 2)
+  { code: "ielts.task_achievement", category: "IELTS_CRITERION", name: "Task Achievement (Task 1)", nameUz: "Topshiriqni bajarish (Task 1)", description: "Selecting and reporting key features with a clear overview.", ieltsImportance: 1, prerequisiteWeight: 0, sortOrder: 50, practiceEnabled: false },
+  { code: "ielts.task_response", category: "IELTS_CRITERION", name: "Task Response (Task 2)", nameUz: "Topshiriqqa javob (Task 2)", description: "Addressing all parts of the prompt with a clear, developed position.", ieltsImportance: 1, prerequisiteWeight: 0, sortOrder: 51, practiceEnabled: false },
+  { code: "ielts.coherence_cohesion", category: "IELTS_CRITERION", name: "Coherence and Cohesion", nameUz: "Izchillik va bog'liqlik", description: "Logical organisation, paragraphing and cohesive devices.", ieltsImportance: 1, prerequisiteWeight: 0, sortOrder: 52, practiceEnabled: false },
+  { code: "ielts.lexical_resource", category: "IELTS_CRITERION", name: "Lexical Resource", nameUz: "Lug'at boyligi", description: "Range, precision and naturalness of vocabulary.", ieltsImportance: 1, prerequisiteWeight: 0, sortOrder: 53, practiceEnabled: false },
+  { code: "ielts.grammatical_range_accuracy", category: "IELTS_CRITERION", name: "Grammatical Range and Accuracy", nameUz: "Grammatik xilma-xillik va aniqlik", description: "Range of structures and the accuracy with which they are used.", ieltsImportance: 1, prerequisiteWeight: 0, sortOrder: 54, practiceEnabled: false },
+];
