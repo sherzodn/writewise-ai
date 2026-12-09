@@ -1,4 +1,4 @@
-// IELTS Writing Master — Phase 1–2 schema. See docs/ARCHITECTURE.md §3.
+// IELTS Writing Master — Phase 1–3 schema. See docs/ARCHITECTURE.md §3.
 
 generator client {
   provider = "prisma-client"
@@ -91,6 +91,9 @@ enum PlanActivity {
   SENTENCE
   WRITING
   MISTAKE_REVIEW
+  COLLOCATION_SRS // Phase 3: spaced recall of collocations
+  SENTENCE_GYM // Phase 3: AI-marked open sentence production
+  PARAGRAPH // Phase 3: AI-marked Paragraph Lab
 }
 
 enum PlanItemStatus {
@@ -132,6 +135,22 @@ enum WritingStatus {
 enum AIFeature {
   WRITING_EVALUATION
   REVISION_CHECK
+  OPEN_PRODUCTION // Sentence Gym and Paragraph Lab
+}
+
+/// Open-production task kinds (Phase 3).
+enum OpenTaskKind {
+  WORD_SENTENCE // use a vocabulary item in an original sentence
+  COLLOCATION_SENTENCE // use a collocation in an original sentence
+  PHRASE_SENTENCE // use a phrase-library function in an original sentence
+  SENTENCE_COMBINING // combine given sentences into one accurate sentence
+  PARAGRAPH // Paragraph Lab: one developed paragraph against a rubric
+}
+
+enum OpenVerdict {
+  MEETS
+  PARTLY
+  NOT_YET
 }
 
 enum AIUsageStatus {
@@ -218,6 +237,8 @@ model StudentProfile {
   evaluations   WritingEvaluation[]
   revisions     WritingRevision[]
   aiUsage       AIUsageLog[]
+  collocations  StudentCollocation[]
+  openAttempts  OpenTaskAttempt[]
 }
 
 // ───────────── Shared content ─────────────
@@ -239,6 +260,7 @@ model Skill {
   planItems     DailyPlanItem[]
   sessions      StudySession[]
   mistakes      Mistake[]
+  openTasks     OpenTask[]
 }
 
 model Exercise {
@@ -280,15 +302,68 @@ model Exercise {
 }
 
 model Collocation {
-  id                String     @id
-  phrase            String     @unique
+  id                String               @id
+  phrase            String               @unique
   pattern           String
   meaning           String
   uzbek             String
   example           String
+  gappedExample     String               @default("") // example with "_____" in place of the key collocate
+  acceptedAnswers   String[]             @default([]) // forms accepted in the gap
   wrongAlternatives String[]
   topicTags         String[]
+  sortOrder         Int                  @default(0)
   exercises         Exercise[]
+  students          StudentCollocation[]
+  openTasks         OpenTask[]
+}
+
+/// Academic phrase library, grouped by communicative function (Phase 3).
+model Phrase {
+  id           String   @id
+  function     String // e.g. "describing_trends", "hedging"
+  taskType     String // TASK1 | TASK2 | BOTH
+  phrase       String
+  pattern      String
+  example      String
+  uzbek        String
+  note         String
+  commonErrors String[]
+  sortOrder    Int
+}
+
+/// AI-marked open-production task (Sentence Gym / Paragraph Lab). Model answers are never sent before an attempt.
+model OpenTask {
+  id                   String            @id
+  kind                 OpenTaskKind
+  skillId              String
+  skill                Skill             @relation(fields: [skillId], references: [id])
+  cefr                 Cefr
+  difficulty           Int // 1..5
+  estimatedSeconds     Int
+  objective            String
+  instructions         String
+  instructionsUz       String
+  prompt               String
+  inputs               String[] // sentences to combine, or notes for a paragraph
+  requiredAny          Json // string[][]: each group needs at least one form present
+  minWords             Int
+  maxWords             Int
+  maxSentences         Int?
+  rubric               Json // { id, label, description, weight }[]
+  modelAnswers         String[]
+  acceptableVariations String[]
+  commonWeaknesses     String[]
+  tags                 String[]
+  collocationId        String?
+  collocation          Collocation?      @relation(fields: [collocationId], references: [id])
+  vocabularyItemId     String?
+  vocabularyItem       VocabularyItem?   @relation(fields: [vocabularyItemId], references: [id])
+  phraseFunction       String?
+  contentVersion       Int               @default(1)
+  attempts             OpenTaskAttempt[]
+
+  @@index([kind])
 }
 
 model VocabularyItem {
@@ -310,6 +385,7 @@ model VocabularyItem {
   topicTags     String[]
   sortOrder     Int
   students      StudentVocabulary[]
+  openTasks     OpenTask[]
 }
 
 model WritingPrompt {
@@ -321,6 +397,8 @@ model WritingPrompt {
   minWords     Int
   timeMinutes  Int
   isDiagnostic Boolean             @default(false)
+  /// Task 1: the data the visual is rendered from (src/domain/task1-visual.ts). The AI receives the same data.
+  visual       Json?
   submissions  WritingSubmission[]
 }
 
@@ -447,6 +525,42 @@ model VocabularyReview {
   @@index([studentVocabularyId, reviewedAt])
 }
 
+model StudentCollocation {
+  id                 String              @id @default(cuid())
+  studentId          String
+  student            StudentProfile      @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  collocationId      String
+  collocation        Collocation         @relation(fields: [collocationId], references: [id])
+  status             VocabStatus         @default(NEW)
+  intervalDays       Float               @default(0)
+  ease               Float               @default(2.5)
+  dueAt              DateTime
+  consecutiveCorrect Int                 @default(0)
+  lapses             Int                 @default(0)
+  reviewCount        Int                 @default(0)
+  lastQuality        ReviewQuality?
+  lastReviewedAt     DateTime?
+  createdAt          DateTime            @default(now())
+  reviews            CollocationReview[]
+
+  @@unique([studentId, collocationId])
+  @@index([studentId, dueAt])
+}
+
+model CollocationReview {
+  id                   String             @id @default(cuid())
+  studentCollocationId String
+  studentCollocation   StudentCollocation @relation(fields: [studentCollocationId], references: [id], onDelete: Cascade)
+  response             String
+  wasCorrect           Boolean
+  quality              ReviewQuality
+  intervalBefore       Float
+  intervalAfter        Float
+  reviewedAt           DateTime           @default(now())
+
+  @@index([studentCollocationId, reviewedAt])
+}
+
 model Mistake {
   id              String              @id @default(cuid())
   studentId       String
@@ -480,6 +594,8 @@ model MistakeOccurrence {
   exerciseAttempt     ExerciseAttempt?   @relation(fields: [exerciseAttemptId], references: [id], onDelete: SetNull)
   writingSubmissionId String?
   writingSubmission   WritingSubmission? @relation(fields: [writingSubmissionId], references: [id], onDelete: SetNull)
+  openTaskAttemptId   String?
+  openTaskAttempt     OpenTaskAttempt?   @relation(fields: [openTaskAttemptId], references: [id], onDelete: SetNull)
   originalText        String
   correctedText       String
   occurredAt          DateTime           @default(now())
@@ -502,21 +618,22 @@ model DailyPlan {
 }
 
 model DailyPlanItem {
-  id            String         @id @default(cuid())
+  id            String            @id @default(cuid())
   planId        String
-  plan          DailyPlan      @relation(fields: [planId], references: [id], onDelete: Cascade)
+  plan          DailyPlan         @relation(fields: [planId], references: [id], onDelete: Cascade)
   position      Int
   activity      PlanActivity
   skillId       String?
-  skill         Skill?         @relation(fields: [skillId], references: [id])
+  skill         Skill?            @relation(fields: [skillId], references: [id])
   patternKey    String?
   minutes       Int
   priorityScore Float?
   reason        String
   reasonUz      String
-  status        PlanItemStatus @default(PENDING)
+  status        PlanItemStatus    @default(PENDING)
   completedAt   DateTime?
   sessions      StudySession[]
+  openAttempts  OpenTaskAttempt[]
 
   @@index([planId])
 }
@@ -528,6 +645,7 @@ model WritingSubmission {
   promptId            String
   prompt              WritingPrompt       @relation(fields: [promptId], references: [id])
   promptSnapshot      String // exact prompt text the student answered
+  visualSnapshot      Json? // Task 1: exact visual data the student saw
   taskType            WritingTaskType
   context             WritingContext
   response            String
@@ -556,6 +674,7 @@ model PromptVersion {
   createdAt    DateTime            @default(now())
   evaluations  WritingEvaluation[]
   usageLogs    AIUsageLog[]
+  openAttempts OpenTaskAttempt[]
 }
 
 /// One row per model call (including retries and failures): cost, latency and budget accounting.
@@ -646,4 +765,33 @@ model WritingRevision {
   createdAt   DateTime        @default(now())
 
   @@index([feedbackId, createdAt])
+}
+
+// ───────────── Sentence Gym & Paragraph Lab (Phase 3) ─────────────
+
+/// One AI-marked open answer. Only validated output is stored; the score is computed on the server from the rubric.
+model OpenTaskAttempt {
+  id              String              @id @default(cuid())
+  studentId       String
+  student         StudentProfile      @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  taskId          String
+  task            OpenTask            @relation(fields: [taskId], references: [id])
+  response        String
+  wordCount       Int
+  verdict         OpenVerdict
+  score           Float // 0..1, weighted rubric
+  result          Json // validated rubric ratings, errors, feedback
+  droppedItems    Int                 @default(0)
+  promptVersionId String
+  promptVersion   PromptVersion       @relation(fields: [promptVersionId], references: [id])
+  provider        String
+  model           String
+  dailyPlanItemId String?
+  dailyPlanItem   DailyPlanItem?      @relation(fields: [dailyPlanItemId], references: [id], onDelete: SetNull)
+  localDay        String
+  createdAt       DateTime            @default(now())
+  occurrences     MistakeOccurrence[]
+
+  @@index([studentId, createdAt])
+  @@index([studentId, taskId])
 }

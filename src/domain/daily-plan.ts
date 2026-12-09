@@ -7,7 +7,10 @@ export type PlanActivity =
   | "GRAMMAR"
   | "SENTENCE"
   | "WRITING"
-  | "MISTAKE_REVIEW";
+  | "MISTAKE_REVIEW"
+  | "COLLOCATION_SRS"
+  | "SENTENCE_GYM"
+  | "PARAGRAPH";
 
 export interface PlanItemDraft {
   activity: PlanActivity;
@@ -31,10 +34,19 @@ export interface PlanInput {
   /** Active mistake patterns, most important first. */
   activeMistakes: { patternKey: string; title: string; occurrenceCount: number }[];
   writingAvailable: boolean;
+  /** Collocation SRS cards (Phase 3). */
+  collocationCards?: { due: number; newAvailable: number };
+  /** AI-marked Sentence Gym and Paragraph Lab (need AI configured and published tasks). */
+  sentenceGymAvailable?: boolean;
+  paragraphLabAvailable?: boolean;
+  /** Evidence for sentence construction, to decide between scaffolded practice and open production. */
+  sentenceEvidence?: { evidenceCount: number; recentMean: number | null };
+  /** Whole days since the last full writing task (diagnostic or practice), null if none. */
+  daysSinceFullWriting?: number | null;
 }
 
 export const PLAN_POLICY = {
-  version: "plan-v1",
+  version: "plan-v2",
   base: { VOCAB_SRS: 15, COLLOCATIONS: 10, GRAMMAR: 15, SENTENCE: 15, WRITING: 25, MISTAKE_REVIEW: 10 },
   baseBudget: 90,
   minBlock: 5,
@@ -45,7 +57,18 @@ export const PLAN_POLICY = {
   /** Split grammar across two topics when it has at least this many minutes and #2 is close to #1. */
   splitGrammarMinutes: 20,
   splitGrammarRatio: 0.8,
+  collocationNewPerDay: 5,
+  /** Open sentence production only after enough closed evidence at a reasonable accuracy (scaffold first). */
+  gymMinEvidence: 4,
+  gymMinMean: 0.6,
+  /** A full task within this many days → today's writing block is a Paragraph Lab session instead. */
+  paragraphAfterWritingDays: 2,
 } as const;
+
+/** Scaffold first: open production once closed sentence practice shows enough accuracy. */
+export function sentenceGymReady(e: { evidenceCount: number; recentMean: number | null } | undefined): boolean {
+  return Boolean(e && e.evidenceCount >= PLAN_POLICY.gymMinEvidence && e.recentMean !== null && e.recentMean >= PLAN_POLICY.gymMinMean);
+}
 
 const roundTo5 = (m: number) => Math.max(PLAN_POLICY.minBlock, Math.round(m / 5) * 5);
 
@@ -117,16 +140,38 @@ function regularPlan(input: PlanInput): PlanItemDraft[] {
   const writingMinutes = input.writingAvailable ? b.WRITING : 0;
   if (!input.writingAvailable) freed += b.WRITING;
 
-  // Collocation / sentence (fall back to grammar if their content is missing)
-  const collMinutes = input.collocation ? b.COLLOCATIONS : 0;
-  if (!input.collocation) freed += b.COLLOCATIONS;
-  const sentMinutes = input.sentence ? b.SENTENCE : 0;
-  if (!input.sentence) freed += b.SENTENCE;
+  // Collocations: spaced recall when cards are reviewable, otherwise targeted practice.
+  const cards = input.collocationCards ?? { due: 0, newAvailable: 0 };
+  const collNew = Math.min(PLAN_POLICY.collocationNewPerDay, cards.newAvailable);
+  const collSrs = cards.due + collNew > 0;
+  const hasColl = collSrs || Boolean(input.collocation);
+  if (!hasColl) freed += b.COLLOCATIONS;
+
+  // Sentence work: closed (scaffolded) practice until there is enough accurate evidence, then the Sentence Gym.
+  const gym = Boolean(input.sentenceGymAvailable) && sentenceGymReady(input.sentenceEvidence);
+  const hasSentence = gym || Boolean(input.sentence);
+  if (!hasSentence) freed += b.SENTENCE;
 
   if (vocabMinutes > 0) items.push(vocabItem(input, vocabMinutes));
 
-  if (input.collocation) {
-    items.push(fromPriority("COLLOCATIONS", input.collocation, collMinutes));
+  if (collSrs) {
+    items.push({
+      activity: "COLLOCATION_SRS",
+      skillCode: "collocation.academic",
+      patternKey: null,
+      minutes: b.COLLOCATIONS,
+      priorityScore: input.collocation?.score ?? null,
+      reason:
+        cards.due > 0
+          ? `${cards.due} collocation card(s) are due, plus up to ${collNew} new one(s): recall the missing word, then use it.`
+          : `Learn up to ${collNew} new collocation(s) with active recall.`,
+      reasonUz:
+        cards.due > 0
+          ? `${cards.due} ta kollokatsiyani takrorlash vaqti keldi, yana ${collNew} tagacha yangisi.`
+          : `${collNew} tagacha yangi kollokatsiyani faol eslash orqali o'rganing.`,
+    });
+  } else if (input.collocation) {
+    items.push(fromPriority("COLLOCATIONS", input.collocation, b.COLLOCATIONS));
   }
 
   // Grammar gets base minutes + everything freed above.
@@ -144,9 +189,38 @@ function regularPlan(input: PlanInput): PlanItemDraft[] {
     }
   }
 
-  if (input.sentence) items.push(fromPriority("SENTENCE", input.sentence, sentMinutes));
+  if (gym) {
+    const pct = Math.round((input.sentenceEvidence?.recentMean ?? 0) * 100);
+    items.push({
+      activity: "SENTENCE_GYM",
+      skillCode: "sentence.construction",
+      patternKey: null,
+      minutes: b.SENTENCE,
+      priorityScore: input.sentence?.score ?? null,
+      reason: `Your recent sentence accuracy is ${pct}%, so today you build your own sentences in the Sentence Gym (AI-marked).`,
+      reasonUz: `So'nggi gap tuzish aniqligingiz ${pct}% — bugun Sentence Gym'da o'z gaplaringizni tuzasiz (AI baholaydi).`,
+    });
+  } else if (input.sentence) {
+    items.push(fromPriority("SENTENCE", input.sentence, b.SENTENCE));
+  }
 
-  if (writingMinutes > 0) {
+  const paragraphDay =
+    Boolean(input.paragraphLabAvailable) &&
+    input.daysSinceFullWriting !== null &&
+    input.daysSinceFullWriting !== undefined &&
+    input.daysSinceFullWriting < PLAN_POLICY.paragraphAfterWritingDays;
+
+  if (writingMinutes > 0 && paragraphDay) {
+    items.push({
+      activity: "PARAGRAPH",
+      skillCode: "paragraph.development",
+      patternKey: null,
+      minutes: writingMinutes,
+      priorityScore: null,
+      reason: "You wrote a full task recently, so today's writing block builds one strong paragraph at a time in the Paragraph Lab.",
+      reasonUz: "Yaqinda to'liq topshiriq yozdingiz, shuning uchun bugun Paragraph Lab'da bitta kuchli paragraf ustida ishlaysiz.",
+    });
+  } else if (writingMinutes > 0) {
     items.push({
       activity: "WRITING",
       skillCode: null,

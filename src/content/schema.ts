@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { AnswerKeySchema } from "@/domain/evaluate";
+import { Task1VisualSchema } from "@/domain/task1-visual";
+import { precheckOpenResponse } from "@/domain/open-production";
 
 export const CefrSchema = z.enum(["A2", "B1", "B2", "C1"]);
 export const MistakeCategorySchema = z.enum([
@@ -75,16 +77,27 @@ export const ExerciseContentSchema = z
   });
 export type ExerciseContent = z.infer<typeof ExerciseContentSchema>;
 
-export const CollocationContentSchema = z.object({
-  id: z.string().regex(/^[a-z0-9-]+$/),
-  phrase: z.string().min(3),
-  pattern: z.string().min(3),
-  meaning: z.string().min(5),
-  uzbek: z.string().min(2),
-  example: z.string().min(10),
-  wrongAlternatives: z.array(z.string()).min(1),
-  topicTags: z.array(z.string()),
-});
+export const CollocationContentSchema = z
+  .object({
+    id: z.string().regex(/^[a-z0-9-]+$/),
+    phrase: z.string().min(3),
+    pattern: z.string().min(3),
+    meaning: z.string().min(5),
+    uzbek: z.string().min(2),
+    example: z.string().min(10),
+    gappedExample: z.string().includes("_____"),
+    acceptedAnswers: z.array(z.string().min(2)).min(1),
+    wrongAlternatives: z.array(z.string()).min(1),
+    topicTags: z.array(z.string()),
+  })
+  .superRefine((c, ctx) => {
+    // The first accepted answer must reproduce the full example exactly.
+    if (c.gappedExample.replace("_____", c.acceptedAnswers[0]) !== c.example)
+      ctx.addIssue({ code: "custom", message: `${c.id}: example and gappedExample are inconsistent` });
+    const wrong = new Set(c.wrongAlternatives.map((w) => w.toLowerCase()));
+    if (c.acceptedAnswers.some((a) => wrong.has(a.toLowerCase())))
+      ctx.addIssue({ code: "custom", message: `${c.id}: an accepted answer is listed as wrong` });
+  });
 export type CollocationContent = z.infer<typeof CollocationContentSchema>;
 
 export const VocabularyContentSchema = z
@@ -113,14 +126,102 @@ export const VocabularyContentSchema = z
   });
 export type VocabularyContent = z.infer<typeof VocabularyContentSchema>;
 
-export const WritingPromptContentSchema = z.object({
-  id: z.string().regex(/^[a-z0-9-]+$/),
-  taskType: z.enum(["TASK1", "TASK2"]),
-  questionType: z.enum(["opinion", "discussion", "advantages_disadvantages", "problem_solution", "cause_effect", "two_part"]),
-  prompt: z.string().min(30),
-  instructions: z.string().min(20),
-  minWords: z.number().int().min(50),
-  timeMinutes: z.number().int().min(10).max(60),
-  isDiagnostic: z.boolean(),
-});
+export const TASK2_QUESTION_TYPES = ["opinion", "discussion", "advantages_disadvantages", "problem_solution", "cause_effect", "two_part"] as const;
+export const TASK1_QUESTION_TYPES = ["line_graph", "bar_chart", "pie_chart", "table", "process", "map", "mixed"] as const;
+const TASK1_VISUAL_KIND: Record<(typeof TASK1_QUESTION_TYPES)[number], string> = {
+  line_graph: "line",
+  bar_chart: "bar",
+  pie_chart: "pie",
+  table: "table",
+  process: "process",
+  map: "map",
+  mixed: "mixed",
+};
+
+export const WritingPromptContentSchema = z
+  .object({
+    id: z.string().regex(/^[a-z0-9-]+$/),
+    taskType: z.enum(["TASK1", "TASK2"]),
+    questionType: z.enum([...TASK2_QUESTION_TYPES, ...TASK1_QUESTION_TYPES]),
+    prompt: z.string().min(30),
+    instructions: z.string().min(20),
+    minWords: z.number().int().min(50),
+    timeMinutes: z.number().int().min(10).max(60),
+    isDiagnostic: z.boolean(),
+    visual: Task1VisualSchema.optional(),
+  })
+  .superRefine((w, ctx) => {
+    if (w.taskType === "TASK1") {
+      if (!w.visual) ctx.addIssue({ code: "custom", message: `${w.id}: Task 1 prompts need visual data` });
+      else if (TASK1_VISUAL_KIND[w.questionType as keyof typeof TASK1_VISUAL_KIND] !== w.visual.kind)
+        ctx.addIssue({ code: "custom", message: `${w.id}: questionType ${w.questionType} does not match visual ${w.visual.kind}` });
+    } else {
+      if (w.visual) ctx.addIssue({ code: "custom", message: `${w.id}: Task 2 prompts must not have a visual` });
+      if (!(TASK2_QUESTION_TYPES as readonly string[]).includes(w.questionType))
+        ctx.addIssue({ code: "custom", message: `${w.id}: ${w.questionType} is not a Task 2 question type` });
+    }
+  });
 export type WritingPromptContent = z.infer<typeof WritingPromptContentSchema>;
+
+export const PhraseContentSchema = z.object({
+  id: z.string().regex(/^[a-z0-9-]+$/),
+  function: z.string().regex(/^[a-z_]+$/),
+  taskType: z.enum(["TASK1", "TASK2", "BOTH"]),
+  phrase: z.string().min(3),
+  pattern: z.string().min(3),
+  example: z.string().min(15),
+  uzbek: z.string().min(2),
+  note: z.string().min(10),
+  commonErrors: z.array(z.string()).min(1),
+});
+export type PhraseContent = z.infer<typeof PhraseContentSchema>;
+
+export const RubricItemSchema = z.object({
+  id: z.string().regex(/^[a-z_]+$/),
+  label: z.string().min(3),
+  description: z.string().min(10),
+  weight: z.number().positive().max(5),
+});
+
+export const OpenTaskContentSchema = z
+  .object({
+    id: z.string().regex(/^[a-z0-9-]+$/),
+    kind: z.enum(["WORD_SENTENCE", "COLLOCATION_SENTENCE", "PHRASE_SENTENCE", "SENTENCE_COMBINING", "PARAGRAPH"]),
+    skillCode: z.string(),
+    cefr: CefrSchema,
+    difficulty: z.number().int().min(1).max(5),
+    estimatedSeconds: z.number().int().min(60).max(1800),
+    objective: z.string().min(10),
+    instructions: z.string().min(10),
+    instructionsUz: z.string().min(10),
+    prompt: z.string().min(10),
+    inputs: z.array(z.string().min(3)),
+    requiredAny: z.array(z.array(z.string().min(2)).min(1)),
+    minWords: z.number().int().min(3),
+    maxWords: z.number().int().max(300),
+    maxSentences: z.number().int().min(1).nullable(),
+    rubric: z.array(RubricItemSchema).min(2).max(7),
+    modelAnswers: z.array(z.string().min(10)).min(1),
+    acceptableVariations: z.array(z.string()),
+    commonWeaknesses: z.array(z.string()).min(1),
+    tags: z.array(z.string()),
+    collocationId: z.string().optional(),
+    vocabularyItemId: z.string().optional(),
+    phraseFunction: z.string().optional(),
+  })
+  .superRefine((t, ctx) => {
+    const add = (m: string) => ctx.addIssue({ code: "custom", message: `${t.id}: ${m}` });
+    if (t.minWords > t.maxWords) add("minWords > maxWords");
+    if (new Set(t.rubric.map((r) => r.id)).size !== t.rubric.length) add("duplicate rubric ids");
+    if (t.kind === "COLLOCATION_SENTENCE" && !t.collocationId) add("collocation task needs collocationId");
+    if (t.kind === "WORD_SENTENCE" && !t.vocabularyItemId) add("word task needs vocabularyItemId");
+    if (t.kind === "PHRASE_SENTENCE" && !t.phraseFunction) add("phrase task needs phraseFunction");
+    if (t.kind === "SENTENCE_COMBINING" && (t.inputs.length < 2 || t.maxSentences !== 1)) add("combining needs ≥2 inputs and maxSentences 1");
+    if (t.kind === "PARAGRAPH" && t.maxSentences !== null) add("paragraphs must not limit sentences");
+    // Every model answer must satisfy the task's own deterministic checks (no contradictory instructions).
+    for (const a of t.modelAnswers) {
+      const issues = precheckOpenResponse({ ...t, maxSentences: t.maxSentences }, a);
+      if (issues.length) add(`model answer fails its own checks: ${issues.join(" ")} — "${a.slice(0, 40)}…"`);
+    }
+  });
+export type OpenTaskContent = z.infer<typeof OpenTaskContentSchema>;
