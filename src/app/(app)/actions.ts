@@ -12,6 +12,13 @@ import { completeVocabPlanItem, revealCard, submitReview, type VocabRevealDTO } 
 import { submitPracticeWriting } from "@/server/services/writing";
 import { evaluateSubmission, submitRevision } from "@/server/services/examiner";
 import { getPlanItemForStudent } from "@/server/services/plan";
+import {
+  completeCollocationPlanItem,
+  revealCollocation,
+  submitCollocationReview,
+  type CollocationRevealDTO,
+} from "@/server/services/collocations";
+import { submitOpenAttempt, type OpenResultDTO } from "@/server/services/open-production";
 import { ServiceError } from "@/server/services/types";
 import { ResponseSchema } from "@/domain/evaluate";
 
@@ -49,6 +56,12 @@ export async function startPlanItemAction(formData: FormData) {
       redirect(`/vocabulary?planItem=${item.id}`);
     case "WRITING":
       redirect(`/writing?planItem=${item.id}`);
+    case "COLLOCATION_SRS":
+      redirect(`/collocations?planItem=${item.id}`);
+    case "SENTENCE_GYM":
+      redirect(`/gym?planItem=${item.id}`);
+    case "PARAGRAPH":
+      redirect(`/paragraphs?planItem=${item.id}`);
     case "MISTAKE_REVIEW": {
       if (!item.patternKey) redirect("/mistakes");
       const sessionId = await startPracticeSession(db, student, { target: { kind: "pattern", patternKey: item.patternKey }, planItemId: item.id });
@@ -137,6 +150,46 @@ export async function completeVocabPlanItemAction(planItemId: string): Promise<A
     await completeVocabPlanItem(db, await ctx(), Id.parse(planItemId));
     revalidatePath("/", "layout");
     return null;
+  });
+}
+
+// ───────────── Collocation SRS ─────────────
+
+const CollRevealSchema = z.object({ collocationId: Id, response: z.string().max(100) });
+
+export async function revealCollocationAction(input: z.input<typeof CollRevealSchema>): Promise<ActionResult<CollocationRevealDTO>> {
+  return run(async () => {
+    await ctx();
+    return revealCollocation(db, CollRevealSchema.parse(input));
+  });
+}
+
+const CollReviewSchema = CollRevealSchema.extend({ quality: z.enum(["AGAIN", "DIFFICULT", "GOOD", "EASY"]) });
+
+export async function submitCollocationReviewAction(input: z.input<typeof CollReviewSchema>): Promise<ActionResult<{ dueAt: Date }>> {
+  return run(async () => {
+    const r = await submitCollocationReview(db, await ctx(), CollReviewSchema.parse(input));
+    return { dueAt: r.dueAt };
+  });
+}
+
+export async function completeCollocationPlanItemAction(planItemId: string): Promise<ActionResult<null>> {
+  return run(async () => {
+    await completeCollocationPlanItem(db, await ctx(), Id.parse(planItemId));
+    revalidatePath("/", "layout");
+    return null;
+  });
+}
+
+// ───────────── Sentence Gym & Paragraph Lab ─────────────
+
+const OpenSchema = z.object({ taskId: Id, response: z.string().max(2000), planItemId: Id.optional() });
+
+export async function submitOpenAttemptAction(input: z.input<typeof OpenSchema>): Promise<ActionResult<OpenResultDTO>> {
+  return run(async () => {
+    const result = await submitOpenAttempt(db, await ctx(), OpenSchema.parse(input));
+    revalidatePath("/", "layout");
+    return result;
   });
 }
 

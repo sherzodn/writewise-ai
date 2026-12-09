@@ -55,9 +55,15 @@ export default async function MistakesPage() {
                     ) : (
                       (() => {
                         const fromWriting = m.occurrences.find((o) => o.writingSubmissionId);
-                        return fromWriting ? (
-                          <Link href={`/writing/${fromWriting.writingSubmissionId}`} className={buttonClass("secondary")}>
-                            Revise in your writing
+                        if (fromWriting)
+                          return (
+                            <Link href={`/writing/${fromWriting.writingSubmissionId}`} className={buttonClass("secondary")}>
+                              Revise in your writing
+                            </Link>
+                          );
+                        return m.occurrences.some((o) => o.openTaskAttemptId) ? (
+                          <Link href="/gym" className={buttonClass("secondary")}>
+                            Practise in the Sentence Gym
                           </Link>
                         ) : null;
                       })()

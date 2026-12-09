@@ -15,6 +15,29 @@ export const ACTIVITY_LABEL: Record<string, string> = {
   SENTENCE: "Sentence construction",
   WRITING: "Writing practice",
   MISTAKE_REVIEW: "Mistake review",
+  COLLOCATION_SRS: "Collocation review",
+  SENTENCE_GYM: "Sentence Gym",
+  PARAGRAPH: "Paragraph Lab",
+};
+
+export const OPEN_VERDICT_LABEL: Record<string, { label: string; tone: "rose" | "amber" | "green" }> = {
+  MEETS: { label: "Meets the goal", tone: "green" },
+  PARTLY: { label: "Partly there", tone: "amber" },
+  NOT_YET: { label: "Not yet", tone: "rose" },
+};
+
+export const RATING_LABEL: Record<string, { label: string; tone: "rose" | "amber" | "green" }> = {
+  MET: { label: "Met", tone: "green" },
+  PARTLY: { label: "Partly", tone: "amber" },
+  NOT_MET: { label: "Not met", tone: "rose" },
+};
+
+export const OPEN_KIND_LABEL: Record<string, string> = {
+  WORD_SENTENCE: "Word in use",
+  COLLOCATION_SENTENCE: "Collocation in use",
+  PHRASE_SENTENCE: "Academic phrase",
+  SENTENCE_COMBINING: "Sentence combining",
+  PARAGRAPH: "Paragraph",
 };
 
 export const MISTAKE_STATUS: Record<string, { label: string; tone: "rose" | "amber" | "green" }> = {

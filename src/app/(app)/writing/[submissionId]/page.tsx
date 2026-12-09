@@ -13,6 +13,8 @@ import { UzText } from "@/components/uz-text";
 import { FEEDBACK_CATEGORY_LABEL, formatBand, REVISION_VERDICT_LABEL } from "@/components/labels";
 import { EvaluateButton } from "../evaluate-button";
 import { RevisionForm } from "./revision-form";
+import { Task1VisualSchema } from "@/domain/task1-visual";
+import { Task1VisualView } from "@/components/task1-visual";
 
 export const metadata: Metadata = { title: "Writing evaluation" };
 
@@ -31,6 +33,8 @@ export default async function SubmissionPage({ params, searchParams }: PageProps
   }
   const mode = student.languageMode;
   const ev = sub.evaluation;
+  const parsedVisual = sub.visualSnapshot ? Task1VisualSchema.safeParse(sub.visualSnapshot) : null;
+  const visual = parsedVisual?.success ? parsedVisual.data : null;
 
   if (!ev) {
     const configured = isAiConfigured();
@@ -45,6 +49,14 @@ export default async function SubmissionPage({ params, searchParams }: PageProps
         {sp.saved && <Alert tone="success">Saved ({sub.wordCount} words).</Alert>}
         <Card>
           <p className="text-sm font-medium">{sub.promptSnapshot}</p>
+          {visual && (
+            <details className="mt-2 text-sm">
+              <summary className="cursor-pointer text-brand-700">Show the visual</summary>
+              <div className="mt-2">
+                <Task1VisualView visual={visual} />
+              </div>
+            </details>
+          )}
           <p className="mt-3 whitespace-pre-wrap text-sm text-slate-700">{sub.response}</p>
         </Card>
         {sub.status === "EVALUATING" ? (
@@ -229,6 +241,14 @@ export default async function SubmissionPage({ params, searchParams }: PageProps
         <h2 id="text-heading" className="mb-3 text-lg font-semibold">Your text</h2>
         <Card>
           <p className="text-sm font-medium">{sub.promptSnapshot}</p>
+          {visual && (
+            <details className="mt-2 text-sm">
+              <summary className="cursor-pointer text-brand-700">Show the visual</summary>
+              <div className="mt-2">
+                <Task1VisualView visual={visual} />
+              </div>
+            </details>
+          )}
           <p className="mt-3 whitespace-pre-wrap text-sm text-slate-700">{sub.response}</p>
         </Card>
         <p className="mt-2 text-xs text-slate-500">

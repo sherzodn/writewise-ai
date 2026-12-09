@@ -57,7 +57,7 @@ export default async function DashboardPage() {
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-medium">
                       {ACTIVITY_LABEL[item.activity]}
-                      {item.skill && item.activity !== "VOCAB_SRS" ? `: ${item.skill.name}` : ""}
+                      {item.skill && ["GRAMMAR", "SENTENCE", "COLLOCATIONS"].includes(item.activity) ? `: ${item.skill.name}` : ""}
                     </span>
                     <Badge>{item.minutes} min</Badge>
                     {item.status === "DONE" && <Badge tone="green">Done</Badge>}

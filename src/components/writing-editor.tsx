@@ -2,12 +2,16 @@
 
 import { useEffect, useRef, useState, useTransition } from "react";
 import { Alert, Button, Card } from "@/components/ui";
+import type { Task1Visual } from "@/domain/task1-visual";
+import { Task1VisualView } from "@/components/task1-visual";
 
 export interface WritingPromptView {
   text: string;
   instructions: string;
   minWords: number;
   timeMinutes: number;
+  taskType?: "TASK1" | "TASK2";
+  visual?: Task1Visual | null;
 }
 
 export function countWordsClient(text: string): number {
@@ -70,10 +74,13 @@ export function WritingEditor({
   return (
     <Card className="space-y-4">
       <div>
-        <p className="text-xs font-medium uppercase tracking-wide text-slate-500">IELTS Academic Writing Task 2</p>
+        <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
+          IELTS Academic Writing {prompt.taskType === "TASK1" ? "Task 1" : "Task 2"}
+        </p>
         <p className="mt-2 text-lg">{prompt.text}</p>
         <p className="mt-2 text-sm text-slate-600">{prompt.instructions}</p>
       </div>
+      {prompt.visual && <Task1VisualView visual={prompt.visual} />}
       <div>
         <label htmlFor="essay" className="sr-only">
           Your response
