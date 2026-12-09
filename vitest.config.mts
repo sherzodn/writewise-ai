@@ -1,10 +1,7 @@
-import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
-  // An explicit alias (not tsconfig path resolution): `next dev`/`next typegen` rewrite tsconfig.json,
-  // which intermittently broke tsconfig-based resolution in the test runner.
-  resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
+  resolve: { tsconfigPaths: true },
   test: {
     projects: [
       {
