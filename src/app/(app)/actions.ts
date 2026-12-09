@@ -1,0 +1,175 @@
+"use server";
+
+import { redirect } from "next/navigation";
+import { revalidatePath } from "next/cache";
+import { z } from "zod";
+import { db } from "@/server/db";
+import { requireStudent } from "@/server/auth/current";
+import { toStudentCtx, updatePreferences } from "@/server/services/profile";
+import { startPracticeSession, submitAnswer, type SubmitResult } from "@/server/services/practice";
+import { completeDiagnostic, startOrResumeDiagnostic } from "@/server/services/diagnostic";
+import { completeVocabPlanItem, revealCard, submitReview, type VocabRevealDTO } from "@/server/services/vocabulary";
+import { submitPracticeWriting } from "@/server/services/writing";
+import { getPlanItemForStudent } from "@/server/services/plan";
+import { ServiceError } from "@/server/services/types";
+import { ResponseSchema } from "@/domain/evaluate";
+
+export type ActionResult<T> = { ok: true; data: T } | { ok: false; error: string };
+
+async function run<T>(fn: () => Promise<T>): Promise<ActionResult<T>> {
+  try {
+    return { ok: true, data: await fn() };
+  } catch (e) {
+    if (e instanceof ServiceError) return { ok: false, error: e.message };
+    if (e instanceof z.ZodError) return { ok: false, error: "Invalid input." };
+    console.error(e);
+    return { ok: false, error: "Something went wrong. Please try again." };
+  }
+}
+
+const Id = z.string().min(1).max(100);
+
+async function ctx() {
+  return toStudentCtx(await requireStudent());
+}
+
+// ───────────── Plan & practice navigation ─────────────
+
+export async function startPlanItemAction(formData: FormData) {
+  const student = await ctx();
+  const itemId = Id.parse(formData.get("itemId"));
+  const item = await getPlanItemForStudent(db, student.id, itemId);
+  if (!item) redirect("/");
+  switch (item.activity) {
+    case "DIAGNOSTIC":
+      await startOrResumeDiagnostic(db, student, item.id);
+      redirect("/diagnostic");
+    case "VOCAB_SRS":
+      redirect(`/vocabulary?planItem=${item.id}`);
+    case "WRITING":
+      redirect(`/writing?planItem=${item.id}`);
+    case "MISTAKE_REVIEW": {
+      if (!item.patternKey) redirect("/mistakes");
+      const sessionId = await startPracticeSession(db, student, { target: { kind: "pattern", patternKey: item.patternKey }, planItemId: item.id });
+      redirect(`/practice/${sessionId}`);
+    }
+    default: {
+      if (!item.skill) redirect("/practice");
+      const sessionId = await startPracticeSession(db, student, { target: { kind: "skill", skillCode: item.skill.code }, planItemId: item.id });
+      redirect(`/practice/${sessionId}`);
+    }
+  }
+}
+
+export async function startSkillPracticeAction(formData: FormData) {
+  const student = await ctx();
+  const skillCode = z.string().max(100).parse(formData.get("skillCode"));
+  const sessionId = await startPracticeSession(db, student, { target: { kind: "skill", skillCode } });
+  redirect(`/practice/${sessionId}`);
+}
+
+export async function startMistakeReviewAction(formData: FormData) {
+  const student = await ctx();
+  const patternKey = z.string().max(200).parse(formData.get("patternKey"));
+  const sessionId = await startPracticeSession(db, student, { target: { kind: "pattern", patternKey } });
+  redirect(`/practice/${sessionId}`);
+}
+
+const SubmitSchema = z.object({
+  sessionId: Id,
+  exerciseId: Id,
+  response: ResponseSchema,
+  timeSpentMs: z.number().int().min(0).max(3_600_000).optional(),
+});
+
+export async function submitAnswerAction(input: z.input<typeof SubmitSchema>): Promise<ActionResult<SubmitResult>> {
+  return run(async () => {
+    const student = await ctx();
+    const result = await submitAnswer(db, student, SubmitSchema.parse(input));
+    revalidatePath("/", "layout");
+    return result;
+  });
+}
+
+// ───────────── Diagnostic ─────────────
+
+export async function startDiagnosticAction() {
+  const student = await ctx();
+  await startOrResumeDiagnostic(db, student);
+  redirect("/diagnostic");
+}
+
+const CompleteDiagnosticSchema = z.object({
+  assessmentId: Id,
+  writing: z.string().max(8000),
+  timeSpentSec: z.number().int().min(0).max(86_400).optional(),
+});
+
+export async function completeDiagnosticAction(input: z.input<typeof CompleteDiagnosticSchema>): Promise<ActionResult<null>> {
+  return run(async () => {
+    const student = await ctx();
+    await completeDiagnostic(db, student, CompleteDiagnosticSchema.parse(input));
+    revalidatePath("/", "layout");
+    return null;
+  });
+}
+
+// ───────────── Vocabulary ─────────────
+
+const RevealSchema = z.object({ itemId: Id, response: z.string().max(100) });
+
+export async function revealCardAction(input: z.input<typeof RevealSchema>): Promise<ActionResult<VocabRevealDTO>> {
+  return run(async () => revealCard(db, await ctx(), RevealSchema.parse(input)));
+}
+
+const ReviewSchema = RevealSchema.extend({ quality: z.enum(["AGAIN", "DIFFICULT", "GOOD", "EASY"]) });
+
+export async function submitReviewAction(input: z.input<typeof ReviewSchema>): Promise<ActionResult<{ dueAt: Date }>> {
+  return run(async () => {
+    const r = await submitReview(db, await ctx(), ReviewSchema.parse(input));
+    return { dueAt: r.dueAt };
+  });
+}
+
+export async function completeVocabPlanItemAction(planItemId: string): Promise<ActionResult<null>> {
+  return run(async () => {
+    await completeVocabPlanItem(db, await ctx(), Id.parse(planItemId));
+    revalidatePath("/", "layout");
+    return null;
+  });
+}
+
+// ───────────── Writing ─────────────
+
+const WritingSchema = z.object({
+  promptId: Id,
+  response: z.string().max(8000),
+  timeSpentSec: z.number().int().min(0).max(86_400).optional(),
+  planItemId: Id.optional(),
+});
+
+export async function submitWritingAction(input: z.input<typeof WritingSchema>): Promise<ActionResult<{ id: string; wordCount: number }>> {
+  return run(async () => {
+    const sub = await submitPracticeWriting(db, await ctx(), WritingSchema.parse(input));
+    revalidatePath("/", "layout");
+    return { id: sub.id, wordCount: sub.wordCount };
+  });
+}
+
+// ───────────── Settings ─────────────
+
+const PrefsSchema = z.object({
+  languageMode: z.enum(["BILINGUAL", "ENGLISH_DOMINANT", "IMMERSION"]),
+  dailyMinutes: z.coerce.number().int().min(30).max(180),
+});
+
+export type PrefsState = { error: string | null; saved: boolean };
+
+export async function updatePreferencesAction(_prev: PrefsState, formData: FormData): Promise<PrefsState> {
+  const student = await requireStudent();
+  const parsed = PrefsSchema.safeParse({ languageMode: formData.get("languageMode"), dailyMinutes: formData.get("dailyMinutes") });
+  if (!parsed.success) return { error: "Choose a language mode and a daily time between 30 and 180 minutes.", saved: false };
+  await updatePreferences(db, student.id, parsed.data);
+  revalidatePath("/", "layout");
+  return { error: null, saved: true };
+}
