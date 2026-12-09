@@ -1,4 +1,4 @@
-// IELTS Writing Master — Phase 1 schema. See docs/ARCHITECTURE.md §3.
+// IELTS Writing Master — Phase 1–2 schema. See docs/ARCHITECTURE.md §3.
 
 generator client {
   provider = "prisma-client"
@@ -125,7 +125,38 @@ enum WritingContext {
 
 enum WritingStatus {
   AWAITING_EVALUATION
+  EVALUATING // claimed by an in-flight AI evaluation (see evaluationStartedAt)
   EVALUATED
+}
+
+enum AIFeature {
+  WRITING_EVALUATION
+  REVISION_CHECK
+}
+
+enum AIUsageStatus {
+  SUCCESS
+  INVALID_OUTPUT // model replied but failed schema / evidence validation
+  REFUSED
+  ERROR // transport, auth, rate limit, timeout
+}
+
+/// Sentence-level feedback categories (ai-writing-examiner skill).
+enum FeedbackCategory {
+  GRAMMAR
+  SPELLING_PUNCTUATION
+  WORD_CHOICE
+  COLLOCATION
+  AWKWARD_EXPRESSION
+  COHERENCE_LOGIC
+  TASK_RELEVANCE
+  STYLISTIC_IMPROVEMENT // optional, never counted as an error
+}
+
+enum RevisionVerdict {
+  FIXED
+  PARTIALLY_FIXED
+  NOT_FIXED
 }
 
 // ───────────── Identity ─────────────
@@ -176,14 +207,17 @@ model StudentProfile {
   createdAt             DateTime     @default(now())
   updatedAt             DateTime     @updatedAt
 
-  skills         StudentSkill[]
-  assessments    DiagnosticAssessment[]
-  studySessions  StudySession[]
-  attempts       ExerciseAttempt[]
-  vocabulary     StudentVocabulary[]
-  mistakes       Mistake[]
-  dailyPlans     DailyPlan[]
-  writing        WritingSubmission[]
+  skills        StudentSkill[]
+  assessments   DiagnosticAssessment[]
+  studySessions StudySession[]
+  attempts      ExerciseAttempt[]
+  vocabulary    StudentVocabulary[]
+  mistakes      Mistake[]
+  dailyPlans    DailyPlan[]
+  writing       WritingSubmission[]
+  evaluations   WritingEvaluation[]
+  revisions     WritingRevision[]
+  aiUsage       AIUsageLog[]
 }
 
 // ───────────── Shared content ─────────────
@@ -246,36 +280,36 @@ model Exercise {
 }
 
 model Collocation {
-  id                  String     @id
-  phrase              String     @unique
-  pattern             String
-  meaning             String
-  uzbek               String
-  example             String
-  wrongAlternatives   String[]
-  topicTags           String[]
-  exercises           Exercise[]
+  id                String     @id
+  phrase            String     @unique
+  pattern           String
+  meaning           String
+  uzbek             String
+  example           String
+  wrongAlternatives String[]
+  topicTags         String[]
+  exercises         Exercise[]
 }
 
 model VocabularyItem {
-  id             String              @id
-  headword       String              @unique
-  partOfSpeech   String
-  cefr           Cefr
-  uzbek          String
-  definition     String
-  ipa            String?
-  example        String
-  gappedExample  String // example with "_____" in place of the headword form
-  acceptedForms  String[] // forms accepted in the gap (e.g. "fluctuated")
-  wordFamily     String[]
-  synonyms       Json // { word, note }[]
-  antonyms       String[]
-  collocations   String[]
-  commonErrors   String[]
-  topicTags      String[]
-  sortOrder      Int
-  students       StudentVocabulary[]
+  id            String              @id
+  headword      String              @unique
+  partOfSpeech  String
+  cefr          Cefr
+  uzbek         String
+  definition    String
+  ipa           String?
+  example       String
+  gappedExample String // example with "_____" in place of the headword form
+  acceptedForms String[] // forms accepted in the gap (e.g. "fluctuated")
+  wordFamily    String[]
+  synonyms      Json // { word, note }[]
+  antonyms      String[]
+  collocations  String[]
+  commonErrors  String[]
+  topicTags     String[]
+  sortOrder     Int
+  students      StudentVocabulary[]
 }
 
 model WritingPrompt {
@@ -293,20 +327,20 @@ model WritingPrompt {
 // ───────────── Student progress ─────────────
 
 model StudentSkill {
-  id              String       @id @default(cuid())
+  id              String                @id @default(cuid())
   studentId       String
-  student         StudentProfile @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  student         StudentProfile        @relation(fields: [studentId], references: [id], onDelete: Cascade)
   skillId         String
-  skill           Skill        @relation(fields: [skillId], references: [id])
+  skill           Skill                 @relation(fields: [skillId], references: [id])
   proficiency     Float?
-  evidenceCount   Int          @default(0)
-  distinctDays    Int          @default(0)
+  evidenceCount   Int                   @default(0)
+  distinctDays    Int                   @default(0)
   lastPracticeDay String? // local YYYY-MM-DD
-  recentScores    Float[]      @default([]) // newest last, max 10
-  masteryState    MasteryState @default(NOT_ASSESSED)
+  recentScores    Float[]               @default([]) // newest last, max 10
+  masteryState    MasteryState          @default(NOT_ASSESSED)
   lastPracticedAt DateTime?
   nextReviewAt    DateTime?
-  updatedAt       DateTime     @updatedAt
+  updatedAt       DateTime              @updatedAt
   history         StudentSkillHistory[]
 
   @@unique([studentId, skillId])
@@ -339,17 +373,17 @@ model DiagnosticAssessment {
 }
 
 model StudySession {
-  id              String           @id @default(cuid())
+  id              String                @id @default(cuid())
   studentId       String
-  student         StudentProfile   @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  student         StudentProfile        @relation(fields: [studentId], references: [id], onDelete: Cascade)
   kind            SessionKind
   skillId         String?
-  skill           Skill?           @relation(fields: [skillId], references: [id])
+  skill           Skill?                @relation(fields: [skillId], references: [id])
   patternKey      String? // for MISTAKE_REVIEW sessions targeting one pattern
   exerciseIds     String[] // ordered selection fixed at session start
   dailyPlanItemId String?
-  dailyPlanItem   DailyPlanItem?   @relation(fields: [dailyPlanItemId], references: [id], onDelete: SetNull)
-  startedAt       DateTime         @default(now())
+  dailyPlanItem   DailyPlanItem?        @relation(fields: [dailyPlanItemId], references: [id], onDelete: SetNull)
+  startedAt       DateTime              @default(now())
   completedAt     DateTime?
   attempts        ExerciseAttempt[]
   assessment      DiagnosticAssessment?
@@ -358,18 +392,18 @@ model StudySession {
 }
 
 model ExerciseAttempt {
-  id             String         @id @default(cuid())
+  id             String              @id @default(cuid())
   studentId      String
-  student        StudentProfile @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  student        StudentProfile      @relation(fields: [studentId], references: [id], onDelete: Cascade)
   exerciseId     String
-  exercise       Exercise       @relation(fields: [exerciseId], references: [id])
+  exercise       Exercise            @relation(fields: [exerciseId], references: [id])
   studySessionId String
-  studySession   StudySession   @relation(fields: [studySessionId], references: [id], onDelete: Cascade)
+  studySession   StudySession        @relation(fields: [studySessionId], references: [id], onDelete: Cascade)
   response       Json
   isCorrect      Boolean
   score          Float
   timeSpentMs    Int?
-  createdAt      DateTime       @default(now())
+  createdAt      DateTime            @default(now())
   occurrences    MistakeOccurrence[]
 
   @@unique([studySessionId, exerciseId])
@@ -378,21 +412,21 @@ model ExerciseAttempt {
 }
 
 model StudentVocabulary {
-  id                 String         @id @default(cuid())
+  id                 String             @id @default(cuid())
   studentId          String
-  student            StudentProfile @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  student            StudentProfile     @relation(fields: [studentId], references: [id], onDelete: Cascade)
   vocabularyItemId   String
-  vocabularyItem     VocabularyItem @relation(fields: [vocabularyItemId], references: [id])
-  status             VocabStatus    @default(NEW)
-  intervalDays       Float          @default(0)
-  ease               Float          @default(2.5)
+  vocabularyItem     VocabularyItem     @relation(fields: [vocabularyItemId], references: [id])
+  status             VocabStatus        @default(NEW)
+  intervalDays       Float              @default(0)
+  ease               Float              @default(2.5)
   dueAt              DateTime
-  consecutiveCorrect Int            @default(0)
-  lapses             Int            @default(0)
-  reviewCount        Int            @default(0)
+  consecutiveCorrect Int                @default(0)
+  lapses             Int                @default(0)
+  reviewCount        Int                @default(0)
   lastQuality        ReviewQuality?
   lastReviewedAt     DateTime?
-  createdAt          DateTime       @default(now())
+  createdAt          DateTime           @default(now())
   reviews            VocabularyReview[]
 
   @@unique([studentId, vocabularyItemId])
@@ -414,24 +448,25 @@ model VocabularyReview {
 }
 
 model Mistake {
-  id              String          @id @default(cuid())
+  id              String              @id @default(cuid())
   studentId       String
-  student         StudentProfile  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  student         StudentProfile      @relation(fields: [studentId], references: [id], onDelete: Cascade)
   skillId         String?
-  skill           Skill?          @relation(fields: [skillId], references: [id])
+  skill           Skill?              @relation(fields: [skillId], references: [id])
   patternKey      String
   category        MistakeCategory
   subcategory     String
   title           String
   explanation     String
   explanationUz   String
-  severity        Int             @default(2) // 1 minor .. 3 serious
-  occurrenceCount Int             @default(0)
-  correctStreak   Int             @default(0)
-  status          MistakeStatus   @default(ACTIVE)
-  firstSeenAt     DateTime        @default(now())
-  lastSeenAt      DateTime        @default(now())
+  severity        Int                 @default(2) // 1 minor .. 3 serious
+  occurrenceCount Int                 @default(0)
+  correctStreak   Int                 @default(0)
+  status          MistakeStatus       @default(ACTIVE)
+  firstSeenAt     DateTime            @default(now())
+  lastSeenAt      DateTime            @default(now())
   occurrences     MistakeOccurrence[]
+  writingFeedback WritingFeedback[]
 
   @@unique([studentId, patternKey])
   @@index([studentId, status])
@@ -487,20 +522,128 @@ model DailyPlanItem {
 }
 
 model WritingSubmission {
-  id             String          @id @default(cuid())
-  studentId      String
-  student        StudentProfile  @relation(fields: [studentId], references: [id], onDelete: Cascade)
-  promptId       String
-  prompt         WritingPrompt   @relation(fields: [promptId], references: [id])
-  promptSnapshot String // exact prompt text the student answered
-  taskType       WritingTaskType
-  context        WritingContext
-  response       String
-  wordCount      Int
-  timeSpentSec   Int?
-  status         WritingStatus   @default(AWAITING_EVALUATION)
-  createdAt      DateTime        @default(now())
-  occurrences    MistakeOccurrence[]
+  id                  String              @id @default(cuid())
+  studentId           String
+  student             StudentProfile      @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  promptId            String
+  prompt              WritingPrompt       @relation(fields: [promptId], references: [id])
+  promptSnapshot      String // exact prompt text the student answered
+  taskType            WritingTaskType
+  context             WritingContext
+  response            String
+  wordCount           Int
+  timeSpentSec        Int?
+  status              WritingStatus       @default(AWAITING_EVALUATION)
+  evaluationStartedAt DateTime?
+  createdAt           DateTime            @default(now())
+  occurrences         MistakeOccurrence[]
+  evaluation          WritingEvaluation?
+  usageLogs           AIUsageLog[]
 
   @@index([studentId, createdAt])
+}
+
+// ───────────── AI Writing Examiner (Phase 2) ─────────────
+
+/// Immutable, version-controlled system prompts. Synced from src/server/ai/prompts; changing text requires a new id.
+model PromptVersion {
+  id           String              @id // e.g. "writing-examiner-task2-v1"
+  feature      AIFeature
+  version      Int
+  outputSchema String // e.g. "writing-evaluation-v1"
+  contentHash  String // sha256 of the prompt text; sync refuses silent edits
+  systemPrompt String
+  createdAt    DateTime            @default(now())
+  evaluations  WritingEvaluation[]
+  usageLogs    AIUsageLog[]
+}
+
+/// One row per model call (including retries and failures): cost, latency and budget accounting.
+model AIUsageLog {
+  id                  String             @id @default(cuid())
+  studentId           String
+  student             StudentProfile     @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  feature             AIFeature
+  provider            String
+  model               String
+  promptVersionId     String?
+  promptVersion       PromptVersion?     @relation(fields: [promptVersionId], references: [id])
+  writingSubmissionId String?
+  writingSubmission   WritingSubmission? @relation(fields: [writingSubmissionId], references: [id], onDelete: SetNull)
+  attempt             Int                @default(1)
+  status              AIUsageStatus
+  inputTokens         Int                @default(0)
+  outputTokens        Int                @default(0)
+  cacheReadTokens     Int                @default(0)
+  latencyMs           Int                @default(0)
+  errorMessage        String?
+  localDay            String // student-local YYYY-MM-DD, for the daily budget
+  createdAt           DateTime           @default(now())
+
+  @@index([studentId, feature, localDay])
+}
+
+model WritingEvaluation {
+  id               String            @id @default(cuid())
+  submissionId     String            @unique
+  submission       WritingSubmission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  studentId        String
+  student          StudentProfile    @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  promptVersionId  String
+  promptVersion    PromptVersion     @relation(fields: [promptVersionId], references: [id])
+  outputSchema     String
+  provider         String
+  model            String
+  /// Server-computed from the four criteria (IELTS rounding). Always an ESTIMATE.
+  overallBand      Decimal           @db.Decimal(2, 1)
+  /// What the model itself proposed, kept for calibration analysis.
+  modelOverallBand Decimal?          @db.Decimal(2, 1)
+  taskBand         Decimal           @db.Decimal(2, 1) // TA (Task 1) or TR (Task 2)
+  coherenceBand    Decimal           @db.Decimal(2, 1)
+  lexicalBand      Decimal           @db.Decimal(2, 1)
+  grammarBand      Decimal           @db.Decimal(2, 1)
+  /// Full validated payload (criteria, strengths, recurring errors, actions, limitations).
+  result           Json
+  /// Sentence items dropped because their quote was not found verbatim in the response.
+  droppedItems     Int               @default(0)
+  createdAt        DateTime          @default(now())
+  feedback         WritingFeedback[]
+
+  @@index([studentId, createdAt])
+}
+
+model WritingFeedback {
+  id             String            @id @default(cuid())
+  evaluationId   String
+  evaluation     WritingEvaluation @relation(fields: [evaluationId], references: [id], onDelete: Cascade)
+  position       Int
+  original       String
+  category       FeedbackCategory
+  isError        Boolean
+  explanation    String
+  explanationUz  String
+  corrected      String?
+  alternative    String?
+  practicePrompt String
+  patternKey     String?
+  mistakeId      String?
+  mistake        Mistake?          @relation(fields: [mistakeId], references: [id], onDelete: SetNull)
+  revisions      WritingRevision[]
+
+  @@index([evaluationId, position])
+}
+
+/// The student's own rewrite of one flagged passage, checked by the AI.
+model WritingRevision {
+  id          String          @id @default(cuid())
+  feedbackId  String
+  feedback    WritingFeedback @relation(fields: [feedbackId], references: [id], onDelete: Cascade)
+  studentId   String
+  student     StudentProfile  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  revisedText String
+  verdict     RevisionVerdict
+  comment     String
+  createdAt   DateTime        @default(now())
+
+  @@index([feedbackId, createdAt])
 }
