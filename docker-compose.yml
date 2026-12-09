@@ -1,0 +1,14 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: ielts-pg
+    environment:
+      POSTGRES_USER: ielts
+      POSTGRES_PASSWORD: ielts_dev
+      POSTGRES_DB: ielts
+    ports:
+      - "5433:5432"
+    volumes:
+      - ielts-pg-data:/var/lib/postgresql/data
+volumes:
+  ielts-pg-data:
