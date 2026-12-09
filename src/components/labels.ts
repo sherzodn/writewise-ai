@@ -28,3 +28,22 @@ export const LANGUAGE_MODE_LABEL = {
   ENGLISH_DOMINANT: { label: "English-dominant", hint: "English by default; Uzbek available when you tap 'O'zbekcha'." },
   IMMERSION: { label: "English immersion", hint: "English only." },
 } as const;
+
+export const FEEDBACK_CATEGORY_LABEL: Record<string, { label: string; tone: "slate" | "rose" | "amber" | "blue" | "green" }> = {
+  GRAMMAR: { label: "Grammar error", tone: "rose" },
+  SPELLING_PUNCTUATION: { label: "Spelling / punctuation", tone: "rose" },
+  WORD_CHOICE: { label: "Word choice", tone: "rose" },
+  COLLOCATION: { label: "Collocation", tone: "rose" },
+  AWKWARD_EXPRESSION: { label: "Awkward but understandable", tone: "amber" },
+  COHERENCE_LOGIC: { label: "Coherence / logic", tone: "amber" },
+  TASK_RELEVANCE: { label: "Task relevance", tone: "amber" },
+  STYLISTIC_IMPROVEMENT: { label: "Optional style improvement", tone: "blue" },
+};
+
+export const REVISION_VERDICT_LABEL: Record<string, { label: string; tone: "rose" | "amber" | "green" }> = {
+  FIXED: { label: "Fixed", tone: "green" },
+  PARTIALLY_FIXED: { label: "Partly fixed", tone: "amber" },
+  NOT_FIXED: { label: "Not fixed yet", tone: "rose" },
+};
+
+export const formatBand = (b: number | string | { toString(): string }) => Number(b.toString()).toFixed(1);

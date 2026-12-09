@@ -3,7 +3,11 @@ import { db } from "@/server/db";
 import { requireStudent } from "@/server/auth/current";
 import { listSubmissions, pickPracticePrompt } from "@/server/services/writing";
 import { getPlanItemForStudent } from "@/server/services/plan";
-import { Alert, Badge, Card, PageHeader } from "@/components/ui";
+import Link from "next/link";
+import { Badge, Card, PageHeader } from "@/components/ui";
+import { formatBand } from "@/components/labels";
+import { isAiConfigured } from "@/server/ai";
+import { EvaluateButton } from "./evaluate-button";
 import { PracticeWriting } from "./practice-writing";
 
 export const metadata: Metadata = { title: "Writing" };
@@ -12,19 +16,13 @@ export default async function WritingPage({ searchParams }: PageProps<"/writing"
   const student = await requireStudent();
   const sp = await searchParams;
   const planItemParam = typeof sp.planItem === "string" ? sp.planItem : undefined;
-  const saved = typeof sp.saved === "string" ? Number.parseInt(sp.saved, 10) : NaN;
   const planItem = planItemParam ? await getPlanItemForStudent(db, student.id, planItemParam) : null;
   const [prompt, submissions] = await Promise.all([pickPracticePrompt(db, student.id), listSubmissions(db, student.id)]);
+  const aiReady = isAiConfigured();
 
   return (
     <div className="space-y-8">
       <PageHeader title="Writing practice" subtitle="Write an introduction and one well-developed body paragraph. Aim for clarity and accuracy, not length." />
-      {Number.isFinite(saved) && (
-        <Alert tone="success">
-          Saved ({saved} words). It will be evaluated when the AI Writing Examiner is enabled. Meanwhile, reread it and check verb
-          tenses, articles and subject–verb agreement, the patterns from your Mistake Bank.
-        </Alert>
-      )}
       <PracticeWriting
         key={prompt.id}
         promptId={prompt.id}
@@ -43,7 +41,13 @@ export default async function WritingPage({ searchParams }: PageProps<"/writing"
                 <Card>
                   <div className="flex flex-wrap items-center gap-2 text-sm">
                     <Badge>{s.context === "DIAGNOSTIC" ? "Diagnostic" : "Practice"}</Badge>
-                    <Badge tone="amber">Awaiting AI evaluation (Phase 2)</Badge>
+                    {s.evaluation ? (
+                      <Badge tone="green">Estimated band ~{formatBand(s.evaluation.overallBand)}</Badge>
+                    ) : s.status === "EVALUATING" ? (
+                      <Badge tone="blue">Evaluating…</Badge>
+                    ) : (
+                      <Badge tone="amber">Not evaluated yet</Badge>
+                    )}
                     <span className="text-slate-600">
                       {s.wordCount} words · {s.createdAt.toLocaleDateString("en-GB")}
                       {s.timeSpentSec ? ` · ${Math.round(s.timeSpentSec / 60)} min` : ""}
@@ -54,6 +58,19 @@ export default async function WritingPage({ searchParams }: PageProps<"/writing"
                     <summary className="cursor-pointer text-brand-700">Show your text</summary>
                     <p className="mt-2 whitespace-pre-wrap text-slate-700">{s.response}</p>
                   </details>
+                  <div className="mt-3 flex flex-wrap items-center gap-3">
+                    {s.evaluation ? (
+                      <Link href={`/writing/${s.id}`} className="text-sm font-medium text-brand-700 underline">
+                        View feedback and revise
+                      </Link>
+                    ) : s.status === "AWAITING_EVALUATION" && aiReady ? (
+                      <EvaluateButton submissionId={s.id} />
+                    ) : (
+                      <Link href={`/writing/${s.id}`} className="text-sm text-brand-700 underline">
+                        Open
+                      </Link>
+                    )}
+                  </div>
                 </Card>
               </li>
             ))}

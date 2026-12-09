@@ -53,8 +53,8 @@ export default async function DiagnosticPage() {
         <PageHeader title="Diagnostic results" subtitle={`Completed ${latest.completedAt?.toLocaleDateString("en-GB")}`} />
         <Alert tone="info">
           These are provisional starting estimates from a few questions per skill. They will become more reliable as you practise.
-          Your writing sample is saved and will be evaluated against the four IELTS criteria when the AI Writing Examiner is enabled
-          (Phase 2). Until then, the IELTS criteria stay &quot;Not assessed&quot;.
+          Your writing sample is saved. Open it from the <Link href="/writing" className="underline">Writing</Link> page and ask the AI
+          examiner for an estimate on the four IELTS criteria. Until it is evaluated, the IELTS criteria stay &quot;Not assessed&quot;.
         </Alert>
         <Card className="overflow-x-auto p-0">
           <table className="w-full text-sm">

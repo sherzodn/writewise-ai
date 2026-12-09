@@ -15,7 +15,7 @@ export function PracticeWriting({ promptId, planItemId, prompt }: { promptId: st
       onSubmit={async (text, timeSpentSec) => {
         const res = await submitWritingAction({ promptId, response: text, timeSpentSec, planItemId });
         if (!res.ok) return res.error;
-        router.push(`/writing?saved=${res.data.wordCount}`);
+        router.push(`/writing/${res.data.id}?saved=1`);
         return null;
       }}
     />

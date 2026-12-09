@@ -105,7 +105,7 @@ export default async function DashboardPage() {
                         {provisional && <span className="ml-2 text-xs text-slate-500">provisional</span>}
                       </td>
                       <td className="px-4 py-2 text-slate-600">
-                        {s.evidenceCount > 0 ? `${s.evidenceCount} answers · ${s.distinctDays} day(s)` : s.skill.category === "IELTS_CRITERION" ? "From evaluated writing (Phase 2)" : "—"}
+                        {s.evidenceCount > 0 ? `${s.evidenceCount} answers · ${s.distinctDays} day(s)` : s.skill.category === "IELTS_CRITERION" ? "From evaluated writing" : "—"}
                       </td>
                     </tr>
                   );

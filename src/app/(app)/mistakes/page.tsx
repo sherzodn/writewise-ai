@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import { db } from "@/server/db";
 import { requireStudent } from "@/server/auth/current";
-import { listMistakes } from "@/server/services/mistakes";
+import Link from "next/link";
+import { listMistakes, practiceAvailability } from "@/server/services/mistakes";
 import { Badge, Card, EmptyState, PageHeader, buttonClass } from "@/components/ui";
 import { MISTAKE_STATUS } from "@/components/labels";
 import { UzText } from "@/components/uz-text";
@@ -11,7 +12,7 @@ export const metadata: Metadata = { title: "Mistake Bank" };
 
 export default async function MistakesPage() {
   const student = await requireStudent();
-  const mistakes = await listMistakes(db, student.id);
+  const [mistakes, canPractise] = await Promise.all([listMistakes(db, student.id), practiceAvailability(db)]);
   const mode = student.languageMode;
 
   return (
@@ -21,7 +22,7 @@ export default async function MistakesPage() {
         subtitle="Each pattern collects every time it happened. Three correct answers in a row mark it as improving; six mark it as resolved."
       />
       {mistakes.length === 0 ? (
-        <EmptyState title="No mistakes recorded yet">Wrong answers from the diagnostic and practice sessions will appear here as reusable patterns.</EmptyState>
+        <EmptyState title="No mistakes recorded yet">Wrong answers from the diagnostic and practice sessions, and errors the AI examiner finds in your writing, will appear here as reusable patterns.</EmptyState>
       ) : (
         <ul className="space-y-3">
           {mistakes.map((m) => {
@@ -44,12 +45,23 @@ export default async function MistakesPage() {
                         {m.correctStreak > 0 && ` · ${m.correctStreak} correct in a row since`}
                       </p>
                     </div>
-                    <form action={startMistakeReviewAction}>
-                      <input type="hidden" name="patternKey" value={m.patternKey} />
-                      <button type="submit" className={buttonClass("secondary")}>
-                        Practise this
-                      </button>
-                    </form>
+                    {canPractise(m) ? (
+                      <form action={startMistakeReviewAction}>
+                        <input type="hidden" name="patternKey" value={m.patternKey} />
+                        <button type="submit" className={buttonClass("secondary")}>
+                          Practise this
+                        </button>
+                      </form>
+                    ) : (
+                      (() => {
+                        const fromWriting = m.occurrences.find((o) => o.writingSubmissionId);
+                        return fromWriting ? (
+                          <Link href={`/writing/${fromWriting.writingSubmissionId}`} className={buttonClass("secondary")}>
+                            Revise in your writing
+                          </Link>
+                        ) : null;
+                      })()
+                    )}
                   </div>
                   <details className="mt-3 text-sm">
                     <summary className="cursor-pointer text-brand-700">Recent occurrences ({Math.min(5, m.occurrences.length)})</summary>

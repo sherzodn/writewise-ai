@@ -10,6 +10,7 @@ import { startPracticeSession, submitAnswer, type SubmitResult } from "@/server/
 import { completeDiagnostic, startOrResumeDiagnostic } from "@/server/services/diagnostic";
 import { completeVocabPlanItem, revealCard, submitReview, type VocabRevealDTO } from "@/server/services/vocabulary";
 import { submitPracticeWriting } from "@/server/services/writing";
+import { evaluateSubmission, submitRevision } from "@/server/services/examiner";
 import { getPlanItemForStudent } from "@/server/services/plan";
 import { ServiceError } from "@/server/services/types";
 import { ResponseSchema } from "@/domain/evaluate";
@@ -153,6 +154,28 @@ export async function submitWritingAction(input: z.input<typeof WritingSchema>):
     const sub = await submitPracticeWriting(db, await ctx(), WritingSchema.parse(input));
     revalidatePath("/", "layout");
     return { id: sub.id, wordCount: sub.wordCount };
+  });
+}
+
+// ───────────── AI Writing Examiner ─────────────
+
+export async function evaluateSubmissionAction(submissionId: string): Promise<ActionResult<{ overallBand: number }>> {
+  return run(async () => {
+    const evaluation = await evaluateSubmission(db, await ctx(), Id.parse(submissionId));
+    revalidatePath("/", "layout");
+    return { overallBand: Number(evaluation.overallBand) };
+  });
+}
+
+const RevisionSchema = z.object({ feedbackId: Id, revisedText: z.string().max(1000) });
+
+export async function submitRevisionAction(
+  input: z.input<typeof RevisionSchema>,
+): Promise<ActionResult<{ verdict: "FIXED" | "PARTIALLY_FIXED" | "NOT_FIXED"; comment: string }>> {
+  return run(async () => {
+    const rev = await submitRevision(db, await ctx(), RevisionSchema.parse(input));
+    revalidatePath("/", "layout");
+    return { verdict: rev.verdict, comment: rev.comment };
   });
 }
 
