@@ -63,6 +63,79 @@ export const WRITING_PROMPTS: WritingPromptContent[] = [
     timeMinutes: 25,
     isDiagnostic: false,
   },
+  // ───────────── Full Task 2 for mock exams (Phase 4): 250 words, 40 minutes; not offered as daily practice ─────────────
+  {
+    id: "wp-mock-t2-01",
+    taskType: "TASK2",
+    questionType: "opinion",
+    prompt:
+      "Some people think that governments should spend more money on public libraries, while museums and art galleries should be funded by visitors. To what extent do you agree or disagree?",
+    instructions: FULL_T2,
+    minWords: 250,
+    timeMinutes: 40,
+    isDiagnostic: false,
+    mockOnly: true,
+  },
+  {
+    id: "wp-mock-t2-02",
+    taskType: "TASK2",
+    questionType: "discussion",
+    prompt:
+      "Some people believe that children should start learning a foreign language at primary school, while others think it is better to begin at secondary school. Discuss both views and give your own opinion.",
+    instructions: FULL_T2,
+    minWords: 250,
+    timeMinutes: 40,
+    isDiagnostic: false,
+    mockOnly: true,
+  },
+  {
+    id: "wp-mock-t2-03",
+    taskType: "TASK2",
+    questionType: "advantages_disadvantages",
+    prompt:
+      "In many cities, old buildings are being replaced by modern ones. Do the advantages of this development outweigh the disadvantages?",
+    instructions: FULL_T2,
+    minWords: 250,
+    timeMinutes: 40,
+    isDiagnostic: false,
+    mockOnly: true,
+  },
+  {
+    id: "wp-mock-t2-04",
+    taskType: "TASK2",
+    questionType: "problem_solution",
+    prompt:
+      "In many parts of the world, fewer young people are choosing to work in agriculture. What problems does this cause, and what could be done to make farming a more attractive career?",
+    instructions: FULL_T2,
+    minWords: 250,
+    timeMinutes: 40,
+    isDiagnostic: false,
+    mockOnly: true,
+  },
+  {
+    id: "wp-mock-t2-05",
+    taskType: "TASK2",
+    questionType: "cause_effect",
+    prompt:
+      "Many people now move from rural areas to large cities to find work. What are the causes of this trend, and what effects does it have on the people who remain in the countryside?",
+    instructions: FULL_T2,
+    minWords: 250,
+    timeMinutes: 40,
+    isDiagnostic: false,
+    mockOnly: true,
+  },
+  {
+    id: "wp-mock-t2-06",
+    taskType: "TASK2",
+    questionType: "two_part",
+    prompt:
+      "Online shopping is replacing traditional shops in many countries. Why is this happening? Do you think this is a positive or negative development?",
+    instructions: FULL_T2,
+    minWords: 250,
+    timeMinutes: 40,
+    isDiagnostic: false,
+    mockOnly: true,
+  },
   // ───────────── Task 1 (Phase 3): the visual is rendered from `visual`, and the AI receives the same data ─────────────
   // Places and figures are fictional practice data.
   {

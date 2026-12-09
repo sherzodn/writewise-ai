@@ -9,10 +9,21 @@ export function countWords(text: string): number {
   return t ? t.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length : 0;
 }
 
-/** The practice prompt the student has used least (then the other task type, then oldest use), for variety. */
-export async function pickPracticePrompt(db: Db, studentId: string, taskType?: "TASK1" | "TASK2") {
+/**
+ * The practice prompt the student has used least (then this week's preferred question types, then the
+ * other task type, then oldest use), for variety. Mock-exam prompts are kept for mock exams.
+ */
+export async function pickPracticePrompt(
+  db: Db,
+  studentId: string,
+  taskType?: "TASK1" | "TASK2",
+  prefer?: { taskType: "TASK1" | "TASK2" | null; questionTypes: string[] },
+) {
+  const type = taskType ?? prefer?.taskType ?? undefined;
+  const preferred = taskType ? [] : (prefer?.questionTypes ?? []);
+  const rank = (q: string) => (preferred.includes(q) ? preferred.indexOf(q) : preferred.length);
   const [prompts, subs] = await Promise.all([
-    db.writingPrompt.findMany({ where: { isDiagnostic: false, ...(taskType ? { taskType } : {}) }, orderBy: { id: "asc" } }),
+    db.writingPrompt.findMany({ where: { isDiagnostic: false, mockOnly: false, ...(type ? { taskType: type } : {}) }, orderBy: { id: "asc" } }),
     db.writingSubmission.findMany({ where: { studentId }, select: { promptId: true, createdAt: true, taskType: true }, orderBy: { createdAt: "desc" } }),
   ]);
   // Alternate Task 1 and Task 2 when use counts tie.
@@ -29,7 +40,7 @@ export async function pickPracticePrompt(db: Db, studentId: string, taskType?: "
     const sa = stats.get(a.id) ?? { n: 0, last: 0 };
     const sb = stats.get(b.id) ?? { n: 0, last: 0 };
     const sameType = (p: (typeof prompts)[number]) => (p.taskType === lastType ? 1 : 0);
-    return sa.n - sb.n || sameType(a) - sameType(b) || sa.last - sb.last || a.id.localeCompare(b.id);
+    return sa.n - sb.n || rank(a.questionType) - rank(b.questionType) || sameType(a) - sameType(b) || sa.last - sb.last || a.id.localeCompare(b.id);
   })[0];
 }
 
@@ -40,7 +51,7 @@ export async function submitPracticeWriting(
   now = new Date(),
 ) {
   const prompt = await db.writingPrompt.findUnique({ where: { id: input.promptId } });
-  if (!prompt || prompt.isDiagnostic) throw new ServiceError("NOT_FOUND", "Prompt not found");
+  if (!prompt || prompt.isDiagnostic || prompt.mockOnly) throw new ServiceError("NOT_FOUND", "Prompt not found");
   const wordCount = countWords(input.response);
   if (wordCount < 20) throw new ServiceError("INVALID", "Write at least 20 words before submitting");
   if (input.response.length > MAX_WRITING_CHARS) throw new ServiceError("INVALID", "Text is too long");

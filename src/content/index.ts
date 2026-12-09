@@ -18,14 +18,14 @@ import { OPEN_TASKS } from "./open-tasks";
 
 export { PHRASE_FUNCTIONS } from "./phrases";
 
-export const CONTENT_VERSION = 2;
+export const CONTENT_VERSION = 3;
 
 export interface ContentBundle {
   skills: typeof SKILLS;
   exercises: typeof EXERCISES;
   collocations: typeof COLLOCATIONS;
   vocabulary: typeof VOCABULARY;
-  writingPrompts: typeof WRITING_PROMPTS;
+  writingPrompts: z.output<typeof WritingPromptContentSchema>[];
   phrases: typeof PHRASES;
   openTasks: typeof OPEN_TASKS;
 }
@@ -44,7 +44,10 @@ export function loadContent(): ContentBundle {
   const exercises = parse(ExerciseContentSchema, EXERCISES, "exercise");
   const collocations = parse(CollocationContentSchema, COLLOCATIONS, "collocation");
   const vocabulary = parse(VocabularyContentSchema, VOCABULARY, "vocabulary");
-  const writingPrompts = parse(WritingPromptContentSchema, WRITING_PROMPTS, "writingPrompt");
+  const writingPrompts = parse(WritingPromptContentSchema, WRITING_PROMPTS, "writingPrompt").map((w) => ({
+    ...w,
+    mockOnly: w.mockOnly ?? false,
+  }));
   const phrases = parse(PhraseContentSchema, PHRASES, "phrase");
   const openTasks = parse(OpenTaskContentSchema, OPEN_TASKS, "openTask");
 

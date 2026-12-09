@@ -10,7 +10,9 @@ export type PlanActivity =
   | "MISTAKE_REVIEW"
   | "COLLOCATION_SRS"
   | "SENTENCE_GYM"
-  | "PARAGRAPH";
+  | "PARAGRAPH"
+  | "CHECKPOINT"
+  | "MOCK_EXAM";
 
 export interface PlanItemDraft {
   activity: PlanActivity;
@@ -43,10 +45,19 @@ export interface PlanInput {
   sentenceEvidence?: { evidenceCount: number; recentMean: number | null };
   /** Whole days since the last full writing task (diagnostic or practice), null if none. */
   daysSinceFullWriting?: number | null;
+  /** 90-day programme (Phase 4); absent before the diagnostic. */
+  programme?: {
+    week: number;
+    weekTitle: string;
+    /** e.g. "Task 1: line graphs, bar charts". */
+    writingFocus: string | null;
+    checkpointDue: number | null;
+    mockDue: boolean;
+  };
 }
 
 export const PLAN_POLICY = {
-  version: "plan-v2",
+  version: "plan-v3",
   base: { VOCAB_SRS: 15, COLLOCATIONS: 10, GRAMMAR: 15, SENTENCE: 15, WRITING: 25, MISTAKE_REVIEW: 10 },
   baseBudget: 90,
   minBlock: 5,
@@ -74,8 +85,50 @@ const roundTo5 = (m: number) => Math.max(PLAN_POLICY.minBlock, Math.round(m / 5)
 
 export function buildDailyPlan(input: PlanInput): PlanItemDraft[] {
   if (input.budgetMinutes < PLAN_POLICY.minBlock) return [];
-  const items = input.diagnosticCompleted ? regularPlan(input) : diagnosticPlan(input);
-  return fitToBudget(items, input.budgetMinutes);
+  if (!input.diagnosticCompleted) return fitToBudget(diagnosticPlan(input), input.budgetMinutes);
+
+  // Fixed-length assessment blocks first (never scaled), then the regular plan in the time left.
+  const fixed = assessmentBlocks(input);
+  const left = input.budgetMinutes - planTotal(fixed);
+  const hasMock = fixed.some((f) => f.activity === "MOCK_EXAM");
+  // The mock exam is today's full writing, so the regular writing block is dropped.
+  const regular = left >= PLAN_POLICY.minBlock ? fitToBudget(regularPlan(hasMock ? { ...input, writingAvailable: false } : input), left) : [];
+  return [...fixed, ...regular];
+}
+
+export const CHECKPOINT_TEST_MINUTES = 30;
+export const MOCK_EXAM_MINUTES = 60;
+
+function assessmentBlocks(input: PlanInput): PlanItemDraft[] {
+  const p = input.programme;
+  if (!p) return [];
+  const blocks: PlanItemDraft[] = [];
+  if (p.checkpointDue && input.budgetMinutes >= CHECKPOINT_TEST_MINUTES) {
+    const day = p.checkpointDue * 30;
+    blocks.push({
+      activity: "CHECKPOINT",
+      skillCode: null,
+      patternKey: null,
+      minutes: CHECKPOINT_TEST_MINUTES,
+      priorityScore: null,
+      reason: `Day-${day} checkpoint: the diagnostic questions again, so you can see exactly what has changed since you started.`,
+      reasonUz: `${day}-kun nazorati: diagnostika savollari qaytadan — boshlaganingizdan beri nima o'zgarganini aniq ko'rasiz.`,
+    });
+  }
+  if (p.mockDue && input.budgetMinutes - planTotal(blocks) >= MOCK_EXAM_MINUTES) {
+    blocks.push({
+      activity: "MOCK_EXAM",
+      skillCode: null,
+      patternKey: null,
+      minutes: MOCK_EXAM_MINUTES,
+      priorityScore: null,
+      reason: p.checkpointDue
+        ? "Timed mock exam for the checkpoint: Task 1 and Task 2 in 60 minutes, as in the real test."
+        : `Timed mock exam (${p.weekTitle}): Task 1 and Task 2 in 60 minutes, as in the real test.`,
+      reasonUz: "Vaqtli mock imtihon: Task 1 va Task 2 — 60 daqiqada, xuddi haqiqiy imtihondagidek.",
+    });
+  }
+  return blocks;
 }
 
 function diagnosticPlan(input: PlanInput): PlanItemDraft[] {
@@ -227,8 +280,12 @@ function regularPlan(input: PlanInput): PlanItemDraft[] {
       patternKey: null,
       minutes: writingMinutes,
       priorityScore: null,
-      reason: "Timed writing turns today's micro-skills into connected paragraphs. Your text is saved for evaluation.",
-      reasonUz: "Vaqtli yozish bugungi mikro-ko'nikmalarni bog'langan paragraflarga aylantiradi. Matningiz baholash uchun saqlanadi.",
+      reason:
+        "Timed writing turns today's micro-skills into connected paragraphs. Your text is saved for evaluation." +
+        (input.programme?.writingFocus ? ` This week: ${input.programme.writingFocus}.` : ""),
+      reasonUz:
+        "Vaqtli yozish bugungi mikro-ko'nikmalarni bog'langan paragraflarga aylantiradi. Matningiz baholash uchun saqlanadi." +
+        (input.programme?.writingFocus ? ` Shu hafta: ${input.programme.writingFocus}.` : ""),
     });
   }
 

@@ -148,9 +148,13 @@ export const WritingPromptContentSchema = z
     minWords: z.number().int().min(50),
     timeMinutes: z.number().int().min(10).max(60),
     isDiagnostic: z.boolean(),
+    /** Full-length Task 2 reserved for mock exams. */
+    mockOnly: z.boolean().default(false),
     visual: Task1VisualSchema.optional(),
   })
   .superRefine((w, ctx) => {
+    if (w.mockOnly && (w.taskType !== "TASK2" || w.isDiagnostic || w.minWords < 250 || w.timeMinutes !== 40))
+      ctx.addIssue({ code: "custom", message: `${w.id}: mock prompts must be full Task 2 (250 words, 40 minutes, not diagnostic)` });
     if (w.taskType === "TASK1") {
       if (!w.visual) ctx.addIssue({ code: "custom", message: `${w.id}: Task 1 prompts need visual data` });
       else if (TASK1_VISUAL_KIND[w.questionType as keyof typeof TASK1_VISUAL_KIND] !== w.visual.kind)
@@ -161,7 +165,7 @@ export const WritingPromptContentSchema = z
         ctx.addIssue({ code: "custom", message: `${w.id}: ${w.questionType} is not a Task 2 question type` });
     }
   });
-export type WritingPromptContent = z.infer<typeof WritingPromptContentSchema>;
+export type WritingPromptContent = z.input<typeof WritingPromptContentSchema>;
 
 export const PhraseContentSchema = z.object({
   id: z.string().regex(/^[a-z0-9-]+$/),

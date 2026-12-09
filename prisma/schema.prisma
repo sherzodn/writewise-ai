@@ -71,6 +71,7 @@ enum MistakeStatus {
 }
 
 enum SessionKind {
+  CHECKPOINT // Phase 4: closed retest at day 30/60/90 (answers withheld until finished)
   DIAGNOSTIC
   PRACTICE
   MISTAKE_REVIEW
@@ -94,6 +95,8 @@ enum PlanActivity {
   COLLOCATION_SRS // Phase 3: spaced recall of collocations
   SENTENCE_GYM // Phase 3: AI-marked open sentence production
   PARAGRAPH // Phase 3: AI-marked Paragraph Lab
+  CHECKPOINT // Phase 4: day-30/60/90 closed retest
+  MOCK_EXAM // Phase 4: timed Task 1 + Task 2 (60 minutes)
 }
 
 enum PlanItemStatus {
@@ -124,6 +127,12 @@ enum WritingTaskType {
 enum WritingContext {
   DIAGNOSTIC
   PRACTICE
+  MOCK // Phase 4: part of a timed mock exam
+}
+
+enum MockExamStatus {
+  IN_PROGRESS
+  SUBMITTED
 }
 
 enum WritingStatus {
@@ -223,6 +232,10 @@ model StudentProfile {
   timezone              String       @default("Asia/Tashkent")
   onboardedAt           DateTime?
   diagnosticCompletedAt DateTime?
+  /// When languageMode last changed (Phase 4 language-mode recommendation).
+  languageModeChangedAt DateTime?
+  /// "Not now" on a language-mode suggestion: no new suggestion for a while.
+  languageSuggestionDismissedAt DateTime?
   createdAt             DateTime     @default(now())
   updatedAt             DateTime     @updatedAt
 
@@ -239,6 +252,9 @@ model StudentProfile {
   aiUsage       AIUsageLog[]
   collocations  StudentCollocation[]
   openAttempts  OpenTaskAttempt[]
+  checkpoints   Checkpoint[]
+  mockExams     MockExam[]
+  weeklyReports WeeklyReport[]
 }
 
 // ───────────── Shared content ─────────────
@@ -397,6 +413,8 @@ model WritingPrompt {
   minWords     Int
   timeMinutes  Int
   isDiagnostic Boolean             @default(false)
+  /// Phase 4: full-length Task 2 reserved for mock exams (not offered as everyday practice).
+  mockOnly     Boolean             @default(false)
   /// Task 1: the data the visual is rendered from (src/domain/task1-visual.ts). The AI receives the same data.
   visual       Json?
   submissions  WritingSubmission[]
@@ -465,6 +483,7 @@ model StudySession {
   completedAt     DateTime?
   attempts        ExerciseAttempt[]
   assessment      DiagnosticAssessment?
+  checkpoint      Checkpoint?
 
   @@index([studentId, startedAt])
 }
@@ -634,6 +653,7 @@ model DailyPlanItem {
   completedAt   DateTime?
   sessions      StudySession[]
   openAttempts  OpenTaskAttempt[]
+  mockExams     MockExam[]
 
   @@index([planId])
 }
@@ -657,6 +677,8 @@ model WritingSubmission {
   occurrences         MistakeOccurrence[]
   evaluation          WritingEvaluation?
   usageLogs           AIUsageLog[]
+  mockTask1           MockExam?           @relation("MockTask1")
+  mockTask2           MockExam?           @relation("MockTask2")
 
   @@index([studentId, createdAt])
 }
@@ -794,4 +816,60 @@ model OpenTaskAttempt {
 
   @@index([studentId, createdAt])
   @@index([studentId, taskId])
+}
+
+// ───────────── Analytics & curriculum (Phase 4) ─────────────
+
+/// Milestone retest at programme day 30, 60 or 90: the diagnostic's closed items (for comparability) plus a mock exam.
+model Checkpoint {
+  id             String         @id @default(cuid())
+  studentId      String
+  student        StudentProfile @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  number         Int // 1 = day 30, 2 = day 60, 3 = day 90
+  studySessionId String         @unique
+  studySession   StudySession   @relation(fields: [studySessionId], references: [id], onDelete: Cascade)
+  mockExamId     String?        @unique
+  mockExam       MockExam?      @relation(fields: [mockExamId], references: [id], onDelete: SetNull)
+  startedAt      DateTime       @default(now())
+  completedAt    DateTime? // closed retest finished
+
+  @@unique([studentId, number])
+}
+
+/// A timed exam simulation: one Task 1 and one Task 2 in a single 60-minute window.
+model MockExam {
+  id                String             @id @default(cuid())
+  studentId         String
+  student           StudentProfile     @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  status            MockExamStatus     @default(IN_PROGRESS)
+  task1PromptId     String
+  task2PromptId     String
+  task1SubmissionId String?            @unique
+  task1Submission   WritingSubmission? @relation("MockTask1", fields: [task1SubmissionId], references: [id], onDelete: SetNull)
+  task2SubmissionId String?            @unique
+  task2Submission   WritingSubmission? @relation("MockTask2", fields: [task2SubmissionId], references: [id], onDelete: SetNull)
+  dailyPlanItemId   String?
+  dailyPlanItem     DailyPlanItem?     @relation(fields: [dailyPlanItemId], references: [id], onDelete: SetNull)
+  startedAt         DateTime           @default(now())
+  deadlineAt        DateTime
+  submittedAt       DateTime?
+  overtimeSec       Int                @default(0)
+  checkpoint        Checkpoint?
+
+  @@index([studentId, startedAt])
+}
+
+/// Snapshot of a finished programme week's report (deterministic, computed from stored evidence).
+model WeeklyReport {
+  id            String         @id @default(cuid())
+  studentId     String
+  student       StudentProfile @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  weekNumber    Int
+  startDay      String // local YYYY-MM-DD, inclusive
+  endDay        String // local YYYY-MM-DD, inclusive
+  policyVersion String
+  data          Json
+  generatedAt   DateTime       @default(now())
+
+  @@unique([studentId, weekNumber])
 }

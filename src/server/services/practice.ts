@@ -182,7 +182,8 @@ export async function getSessionView(db: Db, student: StudentCtx, sessionId: str
     include: { skill: { select: { id: true, name: true } } },
   });
   const byId = new Map(exercises.map((e) => [e.id, e]));
-  const withhold = session.kind === "DIAGNOSTIC" && !session.completedAt;
+  // Assessments (diagnostic, checkpoint) reveal answers only after they are finished.
+  const withhold = (session.kind === "DIAGNOSTIC" || session.kind === "CHECKPOINT") && !session.completedAt;
   const attemptByEx = new Map(session.attempts.map((a) => [a.exerciseId, a]));
 
   const items = session.exerciseIds
@@ -200,6 +201,8 @@ export async function getSessionView(db: Db, student: StudentCtx, sessionId: str
   const title =
     session.kind === "DIAGNOSTIC"
       ? "Diagnostic assessment"
+      : session.kind === "CHECKPOINT"
+        ? "Checkpoint retest"
       : session.kind === "MISTAKE_REVIEW"
         ? "Mistake review"
         : (session.skill?.name ?? "Practice");
@@ -251,7 +254,7 @@ async function submitAnswerTx(
   if (existing) {
     const answered = await tx.exerciseAttempt.count({ where: { studySessionId: session.id } });
     return {
-      feedback: session.kind === "DIAGNOSTIC" ? null : toFeedbackDTO(exercise, existing.response as ExerciseResponse, existing.isCorrect, student),
+      feedback: session.kind === "DIAGNOSTIC" || session.kind === "CHECKPOINT" ? null : toFeedbackDTO(exercise, existing.response as ExerciseResponse, existing.isCorrect, student),
       answered,
       total,
       sessionCompleted: Boolean(session.completedAt),
@@ -318,7 +321,8 @@ async function submitAnswerTx(
     await completeSessionTx(tx, session.id, session.dailyPlanItemId, now);
     sessionCompleted = true;
   }
-  const feedback = session.kind === "DIAGNOSTIC" ? null : toFeedbackDTO(exercise, input.response, result.isCorrect, student);
+  const feedback =
+    session.kind === "DIAGNOSTIC" || session.kind === "CHECKPOINT" ? null : toFeedbackDTO(exercise, input.response, result.isCorrect, student);
   return { feedback, answered, total, sessionCompleted };
 }
 
@@ -331,6 +335,8 @@ function fillGap(prompt: string, answer: string): string {
 
 export async function completeSessionTx(tx: Tx, sessionId: string, planItemId: string | null, now: Date) {
   await tx.studySession.update({ where: { id: sessionId }, data: { completedAt: now } });
+  // A finished checkpoint retest completes its checkpoint's closed part.
+  await tx.checkpoint.updateMany({ where: { studySessionId: sessionId, completedAt: null }, data: { completedAt: now } });
   if (planItemId) {
     await tx.dailyPlanItem.update({ where: { id: planItemId }, data: { status: "DONE", completedAt: now } });
   }

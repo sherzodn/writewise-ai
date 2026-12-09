@@ -175,7 +175,7 @@ export function buildEvaluationRequest(
   return [
     `Task type: ${sub.taskType}`,
     `Question type: ${prompt.questionType}`,
-    `Context: ${sub.context === "DIAGNOSTIC" ? "diagnostic essay (full task)" : "practice"}`,
+    `Context: ${sub.context === "DIAGNOSTIC" ? "diagnostic essay (full task)" : sub.context === "MOCK" ? "timed mock exam: full task, Task 1 and Task 2 written in one 60-minute window" : "practice"}`,
     `Instructions given to the student: ${prompt.instructions}`,
     `Minimum words: ${prompt.minWords}. Time allowed: ${prompt.timeMinutes} minutes.`,
     `Word count (computed by the application): ${sub.wordCount}.` +

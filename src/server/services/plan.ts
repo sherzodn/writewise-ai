@@ -7,6 +7,8 @@ import { recentMean } from "@/domain/mastery";
 import { countVocabulary } from "./vocabulary";
 import { countCollocations } from "./collocations";
 import { openAvailability } from "./open-production";
+import { applyWeekFocus, mockExamDue } from "@/domain/curriculum";
+import { getProgramme, type ProgrammeStatus } from "./programme";
 import type { StudentCtx } from "./types";
 
 const WINDOW_DAYS = 14;
@@ -70,7 +72,7 @@ export async function getOrCreateTodayPlan(db: Db, student: StudentCtx, now = ne
   });
   if (existing) return existing;
 
-  const [priorities, skills, vocab, mistakes, writingCount, collCards, open, sentenceState, lastWriting] = await Promise.all([
+  const [priorities, skills, vocab, mistakes, writingCount, collCards, open, sentenceState, lastWriting, programme] = await Promise.all([
     computeSkillPriorities(db, student.id, now),
     db.skill.findMany({ where: { practiceEnabled: true } }),
     countVocabulary(db, student.id, now),
@@ -80,9 +82,12 @@ export async function getOrCreateTodayPlan(db: Db, student: StudentCtx, now = ne
     openAvailability(db),
     db.studentSkill.findFirst({ where: { studentId: student.id, skill: { code: "sentence.construction" } } }),
     db.writingSubmission.findFirst({ where: { studentId: student.id }, orderBy: { createdAt: "desc" }, select: { createdAt: true } }),
+    getProgramme(db, student, now),
   ]);
-  const byCategory = (cat: string) =>
+  const ranked = (cat: string) =>
     rankPriorities(skills.filter((s) => s.category === cat).map((s) => priorities.get(s.code)!).filter(Boolean));
+  // The week's focus skills (and weak earlier ones carried over) rank higher, with the reason saying so.
+  const byCategory = (cat: string) => (programme ? applyWeekFocus(ranked(cat), programme.focus, programme.weekDef.title) : ranked(cat));
 
   const drafts = buildDailyPlan({
     budgetMinutes: student.dailyMinutes,
@@ -101,6 +106,7 @@ export async function getOrCreateTodayPlan(db: Db, student: StudentCtx, now = ne
       ? { evidenceCount: sentenceState.evidenceCount, recentMean: recentMean(sentenceState.recentScores) }
       : { evidenceCount: 0, recentMean: null },
     daysSinceFullWriting: lastWriting ? Math.floor(daysBetween(lastWriting.createdAt, now)) : null,
+    programme: programme ? await programmeInput(db, student, programme) : undefined,
   });
   const total = planTotal(drafts);
   if (total > student.dailyMinutes) throw new Error(`Plan exceeds budget (${total} > ${student.dailyMinutes})`);
@@ -141,3 +147,34 @@ export type TodayPlan = Awaited<ReturnType<typeof getOrCreateTodayPlan>>;
 export async function getPlanItemForStudent(db: Db, studentId: string, itemId: string) {
   return db.dailyPlanItem.findFirst({ where: { id: itemId, plan: { studentId } }, include: { skill: true } });
 }
+
+const TASK_LABEL = { TASK1: "Task 1", TASK2: "Task 2" } as const;
+
+/** Programme facts for today's plan: week, writing focus, due checkpoint, due mock exam. */
+async function programmeInput(db: Db, student: StudentCtx, programme: ProgrammeStatus) {
+  const w = programme.weekDef;
+  const recentMocks = await db.mockExam.findMany({
+    where: {
+      studentId: student.id,
+      status: "SUBMITTED",
+      submittedAt: { gte: new Date(Date.parse(`${programme.window.startDay}T00:00:00Z`) - 15 * 3_600_000) },
+    },
+    select: { submittedAt: true },
+  });
+  const mocksThisWeek = recentMocks.filter((m) => m.submittedAt && localDay(m.submittedAt, student.timezone) >= programme.window.startDay).length;
+  const types = w.questionTypes.map((q) => q.replace(/_/g, " ")).join(", ");
+  return {
+    week: programme.week,
+    weekTitle: w.title,
+    writingFocus: w.writingTaskType ? `${TASK_LABEL[w.writingTaskType]}${types ? ` (${types})` : ""}` : null,
+    checkpointDue: programme.checkpointDue,
+    mockDue: mockExamDue({
+      day: programme.day,
+      week: w,
+      checkpointNeedsMock: programme.checkpointDue !== null || programme.checkpointAwaitingMock !== null,
+      mocksSubmittedThisWeek: mocksThisWeek,
+      budgetMinutes: student.dailyMinutes,
+    }),
+  };
+}
+
