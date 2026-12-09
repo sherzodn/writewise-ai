@@ -147,6 +147,13 @@ Deferred to later phases: `LearningGoal`, `Achievement`, `Lesson`/`LearningModul
 - Budgets (per student, per local day, counted on first attempts only): `AI_DAILY_EVALUATIONS` (default 6), `AI_DAILY_REVISION_CHECKS` (default 40). Invalid values fall back to the defaults.
 - A published prompt id is immutable: `syncPromptVersions` refuses a changed text with the same id. Change a prompt by adding `…-v2`.
 
+**AI modes and models** (`src/server/ai/index.ts`, `manual.ts`):
+- `api` (an API key is set): two model tiers. `examiner` (full Task 1/Task 2 evaluation): `ANTHROPIC_MODEL`, default `claude-opus-5-5`, effort `high`. `light` (revision checks, Sentence Gym, Paragraph Lab): `ANTHROPIC_MODEL_LIGHT`, default `claude-sonnet-5-5`, effort `medium` (`ANTHROPIC_EFFORT_LIGHT`). The usage log records the model used for every call.
+- `manual` (no key; the default unless `AI_MANUAL_MODE=off`): the server builds one self-contained prompt (system prompt + request + JSON schema). The student pastes it into **their own** Claude chat and pastes the reply back. The reply goes through the same validation (schema, verbatim quotes, rubric ids, band arithmetic) via a single-shot `PastedReplyProvider` (no retry). It is stored with provider `manual`, logged with zero tokens, and has no daily budget because the server pays nothing. A pasted reply is refused in `api` mode, so API results can never be replaced by pasted ones.
+- Integrity: manual results are self-reported (the student controls the pasted text), and the UI labels them. Manual prompts never contain model answers; the open-task prompt says "judge against the rubric alone". The answer is locked while its prompt is shown, so the reply always matches the text it marks.
+- Why not route the app through a Claude.ai subscription: a subscription is for its owner's personal use in Claude's own apps. An app calling Claude for its users needs an API key. Manual mode keeps the student in their own chat instead.
+- `off`: no AI marking; the plan falls back to closed practice.
+
 **Open production rules** (`open-production.ts`, policy `open-v1`, prompt `open-production-v1`):
 - The model rates every rubric criterion exactly once (`MET` / `PARTLY` / `NOT_MET`); missing, unknown or duplicate ids reject the reply. Score = weighted mean (1 / 0.5 / 0), computed on the server. Verdict: ≥ 0.8 `MEETS`, ≥ 0.5 `PARTLY`, else `NOT_YET`.
 - Errors must quote the answer verbatim (unverifiable ones are dropped; a reply where most are invented is rejected); at most 6; style preferences are not errors. One retry on malformed output, none on refusal or outage; nothing is stored on failure.
@@ -213,4 +220,4 @@ Deferred to later phases: `LearningGoal`, `Achievement`, `Lesson`/`LearningModul
 - The content set is small (30 vocabulary items, 30 collocations, 34 phrases, 74 exercises: 30 diagnostic and 44 practice, 22 open tasks, plus 12 writing prompts: 5 Task 2 and 7 Task 1). Practice sessions can therefore be shorter than their planned minutes until more content is added. The content was written for this project and still needs review by a qualified IELTS teacher.
 - Diagnostic estimates are provisional and based on few items. The UI says so.
 - Task 1 places and figures are fictional practice data. Maps are schematic block plans, not drawn maps. The diagnostic is still Task 2 only.
-- Sentence Gym and Paragraph Lab need AI; without a key the plan falls back to closed practice and full writing.
+- Without an API key, AI marking works only through manual copy-and-paste. This is slower, and its results are self-reported.

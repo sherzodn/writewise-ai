@@ -38,7 +38,7 @@ npm run dev                     # http://localhost:3000
 
 Sign in with `SEED_STUDENT_EMAIL` / `SEED_STUDENT_PASSWORD` from `.env`.
 
-**AI examiner:** set `ANTHROPIC_API_KEY` in `.env` (server-side only) and restart. The key also enables the AI-marked Sentence Gym and Paragraph Lab. Without it, writing is still saved, the page says the examiner is not configured, and the daily plan uses closed practice instead of the Gym/Lab. For an offline demo, set `LLM_PROVIDER="fake"` (deterministic sample feedback; refused in production). Tests and E2E always use the fake provider, so they make no paid API calls.
+**AI examiner:** set `ANTHROPIC_API_KEY` in `.env` (server-side only) and restart. Full evaluations use Claude Opus 5.5; revision checks, the Sentence Gym and the Paragraph Lab use the cheaper Claude Sonnet 5.5 (override with `ANTHROPIC_MODEL` / `ANTHROPIC_MODEL_LIGHT`). **Without a key** the app runs in *manual mode*: it shows one prompt to copy into your own Claude chat and validates the reply you paste back (set `AI_MANUAL_MODE="off"` to disable). For an offline demo, set `LLM_PROVIDER="fake"` (deterministic sample feedback; refused in production). Tests and E2E always use the fake provider, so they make no paid API calls.
 
 ## Quality checks
 
@@ -50,6 +50,8 @@ npm run test:integration  # services against a real PostgreSQL (TEST_DATABASE_UR
 npm run test:e2e          # Playwright end-to-end (own dev server on :3100 in .next-e2e, against the test database; safe while `npm run dev` runs)
 npm run test:all          # all of the above
 ```
+
+On Windows, run the tests from a path with an uppercase drive letter (`C:\...`). From `c:\...`, Vitest can load itself twice and fail with "reading 'config'".
 
 ## Project structure
 

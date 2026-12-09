@@ -38,7 +38,7 @@ Date: 2026-12-09 · Reviewer: Claude Code (claude-code-qa-reviewer standards)
 3. **Corrections were shown immediately in the Gym (Medium, educational).** Fix: each correction and the improved version are now behind "try it yourself first" disclosures.
 4. **Task type monotony.** "Next suggested" would have served all Task 2 prompts before any Task 1. Fix: when usage ties, prompts alternate Task 1 and Task 2.
 5. **Dashboard label duplication** ("Collocation review: Collocations"). Fixed.
-6. **Intermittent unit-test failures** (`Cannot read properties of undefined (reading 'config')`) after `next dev` or `next typegen` rewrote `tsconfig.json`. Fix: Vitest resolves `@/` through an explicit alias instead of tsconfig paths (verified by re-running after touching `tsconfig.json`).
+6. **Intermittent Vitest failures** (`Cannot read properties of undefined (reading 'config')` / "failed to find the current suite"). Cause: on Windows, Vitest loads itself twice when the working directory has a lowercase drive letter (`c:\...`). Running from `C:\...` fixes it. This is an environment issue, not an app bug; noted in the README.
 
 ## Remaining risks / follow-ups
 
@@ -51,3 +51,10 @@ Date: 2026-12-09 · Reviewer: Claude Code (claude-code-qa-reviewer standards)
 ## Recommendation
 
 **Go** for Phase 4. Before relying on the scores, do a manual review of real-model output once an API key is configured.
+
+## Addendum: AI modes (manual copy-and-paste, model tiers)
+
+- Added after Phase 3: the `api` / `manual` / `off` modes and the Opus/Sonnet tiers (see ARCHITECTURE §5 "AI modes and models").
+- Tests: unit 93/93 (6 new: tiers, mode selection, prompt building, reply extraction, single-shot provider); integration 39/39 (5 new: default mode, the open-answer flow without a model answer in the prompt, a bad paste explained and nothing stored, no budget in manual mode, evaluation and revision from pasted replies with the same validation, ownership); E2E 5/5.
+- Checked by hand in the browser with no key: the prompt is shown, the answer is locked, and a non-JSON paste gives a clear message.
+- Risk: manual results are self-reported; they are labelled and stored with provider `manual`.
