@@ -41,10 +41,10 @@ Services receive `(db, studentId, …)` explicitly, so they can be integration-t
 
 Shared educational content is kept separate from each student's progress.
 
-**Content (shared):** `Skill`, `Exercise`, `VocabularyItem`, `Collocation`, `WritingPrompt`
+**Content (shared):** `Skill`, `Exercise`, `VocabularyItem`, `Collocation` (with a gapped example for SRS recall), `WritingPrompt` (Task 1 prompts carry `visual`: the chart data), `Phrase` (phrase library), `OpenTask` (Sentence Gym / Paragraph Lab task with rubric and hidden model answers)
 **Identity:** `User`, `Session`, `LoginAttempt`, `StudentProfile`
 **AI examiner (Phase 2):** `PromptVersion` (immutable prompt text + hash), `AIUsageLog` (every model call: tokens, latency, status, local day), `WritingEvaluation` (1:1 with a submission; four criterion bands, server-computed overall band, full validated JSON), `WritingFeedback` (sentence items, linked to a `Mistake` for errors), `WritingRevision` (the student's own rewrite + AI verdict)
-**Progress (student-scoped):** `StudentSkill`, `StudentSkillHistory`, `DiagnosticAssessment`, `StudySession`, `ExerciseAttempt`, `StudentVocabulary`, `VocabularyReview`, `Mistake`, `MistakeOccurrence`, `DailyPlan`, `DailyPlanItem`, `WritingSubmission`
+**Progress (student-scoped):** `StudentSkill`, `StudentSkillHistory`, `DiagnosticAssessment`, `StudySession`, `ExerciseAttempt`, `StudentVocabulary`, `VocabularyReview`, `StudentCollocation`, `CollocationReview`, `OpenTaskAttempt` (AI-marked open answer: verdict, server-computed score, validated result), `Mistake`, `MistakeOccurrence` (source: exercise attempt, writing submission or open attempt), `DailyPlan`, `DailyPlanItem`, `WritingSubmission` (with `visualSnapshot` for Task 1)
 
 Key constraints:
 - `StudentSkill (studentId, skillId)` unique; `StudentVocabulary (studentId, vocabularyItemId)` unique; `Mistake (studentId, patternKey)` unique; `DailyPlan (studentId, planDate)` unique.
@@ -53,7 +53,7 @@ Key constraints:
 - Indexes on every `studentId` foreign key, plus `StudentVocabulary.dueAt` and `MistakeOccurrence.occurredAt`.
 - Grammar topics are modelled as `Skill` rows with category `GRAMMAR`, which avoids a separate `GrammarTopic` table.
 
-Deferred to later phases: `StudentCollocation` SRS, `LearningGoal`, `Achievement`, `Lesson`/`LearningModule` (Phase 3+).
+Deferred to later phases: `LearningGoal`, `Achievement`, `Lesson`/`LearningModule` (Phase 4+).
 
 ## 4. Core workflows
 
@@ -80,6 +80,10 @@ Deferred to later phases: `StudentCollocation` SRS, `LearningGoal`, `Achievement
     4. A rejected or truncated reply is retried once (2 calls max). Refusals and outages are not retried. Every call is logged in `AIUsageLog`. On final failure the claim is released and the student sees a controlled message; nothing is stored or fabricated.
     5. On success, in one transaction: `WritingEvaluation` + `WritingFeedback` rows; each **error** item becomes a `MistakeOccurrence` (known pattern → merges with practice mistakes; otherwise a generic `writing.*` pattern); optional style suggestions are never mistakes; each criterion band is folded into the matching `ielts.*` skill as one observation (`score = band/9`, difficulty 3), so the usual provisional caps apply; the submission becomes `EVALUATED`.
 11. **Revision workflow**: for each flagged error the student rewrites the passage (the correction stays hidden until requested). `revision-check-v1` returns `FIXED | PARTIALLY_FIXED | NOT_FIXED` with a comment. The first `FIXED` per item counts as a correct use of the pattern (`recordPatternSuccess`), so repeated submissions cannot farm progress.
+12. **Task 1 with visuals (Phase 3)**: each Task 1 prompt defines its data first (`src/domain/task1-visual.ts`: line, bar, pie, table, process, map, mixed). The chart is rendered from that data with Recharts (plus a data-table view), the submission snapshots it (`visualSnapshot`), and the examiner request contains the same data as text with computed facts (start/end, highest/lowest, map additions/removals). The AI never reads values from an image and never invents them.
+13. **Sentence Gym (Phase 3)** `/gym`: open sentence production (a vocabulary word or collocation in an original sentence, academic phrases, sentence combining). **Paragraph Lab** `/paragraphs`: one developed paragraph against a rubric, with an optional guided mode (topic sentence → explanation → example → link) that simply joins the parts; any coherent structure is accepted. Flow: deterministic pre-check (length, sentence count, required forms, copying; no AI call, no budget used) → `open-production-v1` rates each rubric criterion → server validation → `OpenTaskAttempt`, skill observation, verified errors → Mistake Bank. Model answers are revealed only after the attempt; corrections stay hidden until requested.
+14. **Collocation SRS (Phase 3)** `/collocations`: the student types the missing collocate in a gapped example. Same SM-2 scheduler as vocabulary, 5 new collocations a day. A typical wrong collocate ("do a decision") is recognised and only allows AGAIN.
+15. **Phrase library (Phase 3)** `/phrases`: phrases grouped by function (overview, trends, comparing, process, opinion, hedging, cause/effect, concession, examples, concluding) with pattern, example, Uzbek and common errors, filterable by Task 1/2, linking to focused Sentence Gym practice.
 8. **Mistake Bank**: recurring patterns with occurrence counts, every individual occurrence, an explanation and a status (`ACTIVE` → `IMPROVING` → `RESOLVED`). A **Practise this mistake** action starts a targeted session.
 9. **Dashboard**: today's plan, the skill profile (state, evidence, last practised), vocabulary due count and the top recurring mistakes.
 
@@ -99,13 +103,16 @@ Deferred to later phases: `StudentCollocation` SRS, `LearningGoal`, `Achievement
 - Known correlation: `errorFrequency` and `recentWeakness` share a source. The 14-day window versus the last 5 attempts and the recurrence weighting reduce the overlap; this is documented rather than hidden.
 - The reason text names the dominant factor or factors.
 
-**Daily plan** (`daily-plan.ts`):
+**Daily plan** (`daily-plan.ts`, policy `plan-v2`):
 - Base split: Vocab/SRS 15, Collocations 10, Grammar 15, Sentence 15, Writing 25, Mistake review 10.
 - Reallocation:
   - Few vocabulary cards due → vocab block shrinks to 10.
   - No active mistakes → the review block goes to the top grammar topic.
   - Grammar time is split across the top 1–2 topics.
   - Before the diagnostic is done, the plan is Diagnostic 60 + Vocab 15.
+  - Collocations: collocation SRS when cards are due or new ones are available; otherwise targeted collocation practice.
+  - Sentence: closed (scaffolded) practice until `sentence.construction` has ≥ 4 evidence items with a recent mean ≥ 60%; then the AI-marked Sentence Gym. Without AI, always closed practice.
+  - Writing: a full Task 1/Task 2 practice task, unless a full task was written in the last 2 days, in which case the block is the Paragraph Lab. Practice prompts alternate Task 1 and Task 2.
 - The total is asserted to be ≤ the budget, and the time is never padded.
 
 **SRS** (`srs.ts`, config `srs-v1`):
@@ -125,7 +132,7 @@ Deferred to later phases: `StudentCollocation` SRS, `LearningGoal`, `Achievement
 - Gap fill and error correction:
   - The response is normalised (case, whitespace, curly → straight quotes, trailing punctuation).
   - It is compared against a list of **accepted answers**, so more than one valid structure is accepted.
-  - Open production is not marked in Phase 1.
+  - Open production is marked by the AI against a rubric (Phase 3, below).
 
 **Exercise selection** (`selection.ts`):
 - Diagnostic items are excluded from practice.
@@ -139,6 +146,15 @@ Deferred to later phases: `StudentCollocation` SRS, `LearningGoal`, `Achievement
 - All bands are labelled estimates in the UI, with the model's confidence and limitations.
 - Budgets (per student, per local day, counted on first attempts only): `AI_DAILY_EVALUATIONS` (default 6), `AI_DAILY_REVISION_CHECKS` (default 40). Invalid values fall back to the defaults.
 - A published prompt id is immutable: `syncPromptVersions` refuses a changed text with the same id. Change a prompt by adding `…-v2`.
+
+**Open production rules** (`open-production.ts`, policy `open-v1`, prompt `open-production-v1`):
+- The model rates every rubric criterion exactly once (`MET` / `PARTLY` / `NOT_MET`); missing, unknown or duplicate ids reject the reply. Score = weighted mean (1 / 0.5 / 0), computed on the server. Verdict: ≥ 0.8 `MEETS`, ≥ 0.5 `PARTLY`, else `NOT_YET`.
+- Errors must quote the answer verbatim (unverifiable ones are dropped; a reply where most are invented is rejected); at most 6; style preferences are not errors. One retry on malformed output, none on refusal or outage; nothing is stored on failure.
+- Each marked answer is one observation for the task's skill at the task's difficulty, so the mastery caps (evidence, distinct days) still apply.
+- Task selection: target difficulty from evidence (none → 2; mean ≥ .8 with ≥ 3 items → 4; ≥ .6 → 3; else 2), tasks from the last 3 days skipped while others remain, unseen first, a different kind from the last task, SRS-deck words first; deterministic.
+- A plan block is done after `round(minutes·60 / average task seconds)` answers (1–8).
+- Budget: `AI_DAILY_OPEN_CHECKS` (default 40) answers per local day.
+- Content checks: every model answer must pass its own task's pre-check; every collocation's first accepted answer must reproduce its example; Task 1 data must be internally consistent (series lengths, pies summing to 100, map features inside the plan).
 
 ## 6. Security
 
@@ -157,7 +173,7 @@ Deferred to later phases: `StudentCollocation` SRS, `LearningGoal`, `Achievement
 |---|---|
 | **1 Foundation & diagnostic** (done) | Auth, profile and language mode, diagnostic, mastery model, grammar/collocation/sentence practice, vocabulary SRS, Mistake Bank, adaptive daily plan, writing practice capture, dashboard, tests |
 | **2 AI Writing Examiner** (done) | LLM provider abstraction (Anthropic + fake), `PromptVersion`, `AIUsageLog`, versioned JSON evaluation schema + validation + retry, evaluation of stored submissions against the four criteria with band **estimates**, sentence feedback → Mistake Bank, criterion skills updated, revision workflow, daily budgets. Task 1 criteria are supported by the schema; Task 1 prompts arrive with the visuals in Phase 3 |
-| 3 Paragraph Lab & Sentence Gym | AI-marked open production (vocabulary sentences, sentence combining, paragraphs) moved here from Phase 2; paragraph exercises with rubrics, Task 1 visuals generated from defined data (Recharts) for all chart types, phrase library, collocation SRS |
+| **3 Paragraph Lab & Sentence Gym** (done) | AI-marked open production (vocabulary/collocation/phrase sentences, sentence combining, paragraphs) with rubrics and server-computed scores; Paragraph Lab with a guided mode; Task 1 visuals generated from defined data (Recharts) for line, bar, pie, table, process, map and mixed; Task 1 evaluation against the same data; phrase library; collocation SRS; plan `v2` |
 | 4 Analytics & curriculum | 90-day curriculum calendar, weekly reports, trend charts, milestone assessments at days 30/60/90, timed mocks, language mode recommendation |
 | 5 Multi-student | Admin, sign-up/invite, per-student content assignment |
 
@@ -180,9 +196,21 @@ Deferred to later phases: `StudentCollocation` SRS, `LearningGoal`, `Achievement
 5. The revision check records a verdict, and only the first fix per item counts toward the pattern.
 6. Daily budgets and ownership are enforced (integration tests). The E2E journey covers evaluate → feedback → revise with the fake provider.
 
+## 8c. Phase 3 — acceptance criteria
+
+1. Every Task 1 prompt renders its visual from its own data; the submission stores the snapshot and the examiner request contains the same data; Task 1 evaluations update Task Achievement, not Task Response.
+2. An open answer that fails the pre-check is rejected without an AI call or stored data. A marked answer stores a server-computed score, feeds the skill profile, and verified errors become Mistake Bank occurrences linked to the attempt.
+3. Model answers are never sent before an attempt (integration test inspects the DTO).
+4. Malformed output is retried once; refusals/outages and repeated failures store nothing; the daily budget is enforced.
+5. Collocation SRS schedules on the server, caps new cards, and rejects ratings the verdict does not allow.
+6. Plan v2 never exceeds the budget; Sentence Gym and Paragraph Lab appear only when AI is configured and the rules above are met; plan blocks complete at their target; another student's plan item is refused.
+7. Typecheck, lint, unit, integration and E2E pass (E2E covers Task 1 visual, collocation SRS, Sentence Gym and Paragraph Lab with the fake provider).
+
 ## 9. Known limitations
 
-- AI bands are estimates from one model and are not yet calibrated against essays scored by qualified IELTS examiners (planned: a curated calibration set + eval). Open-ended production outside essays is not AI-marked until Phase 3.
+- AI bands are estimates from one model and are not yet calibrated against essays scored by qualified IELTS examiners (planned: a curated calibration set + eval). Open-production rubric ratings come from the same single model and are not yet calibrated either.
 - An evaluation runs inside the server action (up to about a minute); there is no background queue yet.
-- The content set is small (30 vocabulary items, 74 exercises: 30 diagnostic and 44 practice, plus 5 writing prompts). Practice sessions can therefore be shorter than their planned minutes until more content is added. The content was written for this project and still needs review by a qualified IELTS teacher.
+- The content set is small (30 vocabulary items, 30 collocations, 34 phrases, 74 exercises: 30 diagnostic and 44 practice, 22 open tasks, plus 12 writing prompts: 5 Task 2 and 7 Task 1). Practice sessions can therefore be shorter than their planned minutes until more content is added. The content was written for this project and still needs review by a qualified IELTS teacher.
 - Diagnostic estimates are provisional and based on few items. The UI says so.
+- Task 1 places and figures are fictional practice data. Maps are schematic block plans, not drawn maps. The diagnostic is still Task 2 only.
+- Sentence Gym and Paragraph Lab need AI; without a key the plan falls back to closed practice and full writing.
