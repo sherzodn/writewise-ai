@@ -86,3 +86,15 @@ export async function getActivePatterns(db: DbOrTx, studentId: string): Promise<
   });
   return new Set(rows.map((r) => r.patternKey));
 }
+
+/** Which mistakes can start a targeted practice session (writing-only patterns may have no exercises). */
+export async function practiceAvailability(db: DbOrTx) {
+  const rows = await db.exercise.findMany({
+    where: { isDiagnostic: false },
+    distinct: ["patternKey"],
+    select: { patternKey: true, skillId: true },
+  });
+  const patterns = new Set(rows.map((r) => r.patternKey));
+  const skills = new Set(rows.map((r) => r.skillId));
+  return (m: { patternKey: string; skillId: string | null }) => patterns.has(m.patternKey) || (m.skillId !== null && skills.has(m.skillId));
+}

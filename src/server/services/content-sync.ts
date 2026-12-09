@@ -1,6 +1,7 @@
 import type { Db } from "@/server/db";
 import { CONTENT_VERSION, loadContent } from "@/content";
 import { hashPassword } from "@/server/auth/password";
+import { syncPromptVersions } from "./examiner";
 
 /** Idempotently upsert all versioned content into the database. */
 export async function syncContent(db: Db) {
@@ -37,6 +38,8 @@ export async function syncContent(db: Db) {
   for (const w of content.writingPrompts) {
     await db.writingPrompt.upsert({ where: { id: w.id }, create: w, update: w });
   }
+
+  await syncPromptVersions(db);
 
   return {
     skills: content.skills.length,

@@ -66,5 +66,10 @@ export async function submitPracticeWriting(
 }
 
 export async function listSubmissions(db: Db, studentId: string) {
-  return db.writingSubmission.findMany({ where: { studentId }, orderBy: { createdAt: "desc" }, take: 20 });
+  return db.writingSubmission.findMany({
+    where: { studentId },
+    orderBy: { createdAt: "desc" },
+    take: 20,
+    include: { evaluation: { select: { overallBand: true } } },
+  });
 }

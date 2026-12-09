@@ -15,7 +15,7 @@ export interface StudentCtx {
 
 export class ServiceError extends Error {
   constructor(
-    public code: "NOT_FOUND" | "FORBIDDEN" | "INVALID" | "CONFLICT",
+    public code: "NOT_FOUND" | "FORBIDDEN" | "INVALID" | "CONFLICT" | "LIMIT" | "UNAVAILABLE",
     message: string,
   ) {
     super(message);
