@@ -18,7 +18,7 @@ It is built for a single student first, but every row of student data is keyed b
 | DB | PostgreSQL 17 + Prisma 7 (`prisma-client` generator, `@prisma/adapter-pg`) | Relational integrity, migrations |
 | Validation | Zod 4 at every boundary: form input, content seeds, (Phase 2) LLM output | |
 | Tests | Vitest (unit + DB integration), Playwright (E2E) | |
-| LLM | Provider abstraction, Anthropic first. **Phase 2** | Phase 1 is fully deterministic |
+| LLM | `LlmProvider` abstraction (`src/server/ai`): Anthropic SDK (`claude-opus-5-5`, structured outputs, streaming, server-side refusal fallback) + deterministic `FakeProvider` for tests/E2E | Learning logic stays deterministic; the model only produces evaluations, which are validated before use |
 | Caching | `cacheComponents` **disabled** | Every page is per-student and changes after each answer, so caching gains nothing and Suspense-everywhere adds complexity. Revisit for the static content library |
 
 **Layering** (business logic stays out of UI components):
@@ -27,6 +27,7 @@ It is built for a single student first, but every row of student data is keyed b
 src/app/**            routes, Server Components, Server Actions (thin: auth → validate → service)
 src/components/**     presentational + client interaction components (no business rules)
 src/server/auth/**    password hashing, DB sessions, requireStudent() data-access guard
+src/server/ai/**      LLM provider abstraction (anthropic, fake), versioned system prompts
 src/server/services/**  orchestration with Prisma (diagnostic, practice, vocabulary, plan, mistakes, dashboard)
 src/domain/**         PURE deterministic logic, no I/O: srs, mastery, priority, daily-plan,
                       answer evaluation, mistake status, exercise selection, dates
@@ -42,6 +43,7 @@ Shared educational content is kept separate from each student's progress.
 
 **Content (shared):** `Skill`, `Exercise`, `VocabularyItem`, `Collocation`, `WritingPrompt`
 **Identity:** `User`, `Session`, `LoginAttempt`, `StudentProfile`
+**AI examiner (Phase 2):** `PromptVersion` (immutable prompt text + hash), `AIUsageLog` (every model call: tokens, latency, status, local day), `WritingEvaluation` (1:1 with a submission; four criterion bands, server-computed overall band, full validated JSON), `WritingFeedback` (sentence items, linked to a `Mistake` for errors), `WritingRevision` (the student's own rewrite + AI verdict)
 **Progress (student-scoped):** `StudentSkill`, `StudentSkillHistory`, `DiagnosticAssessment`, `StudySession`, `ExerciseAttempt`, `StudentVocabulary`, `VocabularyReview`, `Mistake`, `MistakeOccurrence`, `DailyPlan`, `DailyPlanItem`, `WritingSubmission`
 
 Key constraints:
@@ -51,9 +53,9 @@ Key constraints:
 - Indexes on every `studentId` foreign key, plus `StudentVocabulary.dueAt` and `MistakeOccurrence.occurredAt`.
 - Grammar topics are modelled as `Skill` rows with category `GRAMMAR`, which avoids a separate `GrammarTopic` table.
 
-Deferred to later phases: `WritingEvaluation`, `WritingFeedback`, `PromptVersion`, `AIUsageLog` (Phase 2); `StudentCollocation` SRS, `LearningGoal`, `Achievement`, `Lesson`/`LearningModule` (Phase 3+).
+Deferred to later phases: `StudentCollocation` SRS, `LearningGoal`, `Achievement`, `Lesson`/`LearningModule` (Phase 3+).
 
-## 4. Core workflows (Phase 1)
+## 4. Core workflows
 
 1. **Login**: email + password (scrypt). A random token is set in an httpOnly, SameSite=Lax cookie and only its hash is stored in the DB. Failed logins are rate-limited per email: 5 per 15 minutes.
 2. **Onboarding / language mode**: `BILINGUAL` (Uzbek shown next to English), `ENGLISH_DOMINANT` (Uzbek behind a "Show Uzbek" toggle), `IMMERSION` (English only). It persists on the profile and changes how every exercise and explanation is shown.
@@ -70,7 +72,14 @@ Deferred to later phases: `WritingEvaluation`, `WritingFeedback`, `PromptVersion
    - A wrong answer is graded `AGAIN`. A right answer is self-rated `DIFFICULT` / `GOOD` / `EASY`.
    - SM-2-style scheduling updates the due date, interval and ease.
 6. **Daily plan**: generated once per local day (Asia/Tashkent) from skill priorities, always summing to **≤ 90 min**. Each item states why it was chosen, in English and Uzbek. Items link to sessions, and completing the session marks the item done.
-7. **Writing practice**: a timed Task 2 prompt. The submission is stored with a snapshot of the prompt, the word count and the time spent. AI evaluation of the stored submissions arrives in Phase 2, and the UI says so plainly.
+7. **Writing practice**: a timed Task 2 prompt. The submission is stored with a snapshot of the prompt, the word count and the time spent, then opens on `/writing/[id]`.
+10. **AI evaluation (Phase 2)** — `services/examiner.ts`, triggered by the student for a stored practice or diagnostic submission:
+    1. Ownership check, daily budget check, then an atomic claim `AWAITING_EVALUATION → EVALUATING` (a claim older than 10 minutes counts as abandoned). Concurrent requests evaluate once.
+    2. The request contains the exact prompt snapshot, instructions, minimum words, computed word count and the full response, plus the catalogue of known mistake `patternKey`s. The system prompt (`writing-examiner-v1`) is version-controlled and cached.
+    3. The reply must match `writing-evaluation-v1` (`src/domain/writing-evaluation.ts`). `checkEvaluation` enforces: the task type matches; exactly the four criteria for that task; bands 0–9 in half steps; non-empty feedback; every error has a correction. Quotes not found verbatim in the student's text are **dropped and counted**, never repaired; if most sentence items are unverifiable, the reply is rejected.
+    4. A rejected or truncated reply is retried once (2 calls max). Refusals and outages are not retried. Every call is logged in `AIUsageLog`. On final failure the claim is released and the student sees a controlled message; nothing is stored or fabricated.
+    5. On success, in one transaction: `WritingEvaluation` + `WritingFeedback` rows; each **error** item becomes a `MistakeOccurrence` (known pattern → merges with practice mistakes; otherwise a generic `writing.*` pattern); optional style suggestions are never mistakes; each criterion band is folded into the matching `ielts.*` skill as one observation (`score = band/9`, difficulty 3), so the usual provisional caps apply; the submission becomes `EVALUATED`.
+11. **Revision workflow**: for each flagged error the student rewrites the passage (the correction stays hidden until requested). `revision-check-v1` returns `FIXED | PARTIALLY_FIXED | NOT_FIXED` with a comment. The first `FIXED` per item counts as a correct use of the pattern (`recordPatternSuccess`), so repeated submissions cannot farm progress.
 8. **Mistake Bank**: recurring patterns with occurrence counts, every individual occurrence, an explanation and a status (`ACTIVE` → `IMPROVING` → `RESOLVED`). A **Practise this mistake** action starts a targeted session.
 9. **Dashboard**: today's plan, the skill profile (state, evidence, last practised), vocabulary due count and the top recurring mistakes.
 
@@ -125,6 +134,12 @@ Deferred to later phases: `WritingEvaluation`, `WritingFeedback`, `PromptVersion
 - Near-duplicates are avoided via `groupKey`.
 - Ties are broken by a seeded shuffle, so the selection is reproducible.
 
+**AI evaluation rules** (`writing-evaluation.ts`, `services/examiner.ts`):
+- Overall band = mean of the four criterion bands rounded to the nearest half band (.25 → .5, .75 → next band), computed on the server. The model's own overall estimate is stored only for calibration.
+- All bands are labelled estimates in the UI, with the model's confidence and limitations.
+- Budgets (per student, per local day, counted on first attempts only): `AI_DAILY_EVALUATIONS` (default 6), `AI_DAILY_REVISION_CHECKS` (default 40). Invalid values fall back to the defaults.
+- A published prompt id is immutable: `syncPromptVersions` refuses a changed text with the same id. Change a prompt by adding `…-v2`.
+
 ## 6. Security
 
 - Every service query filters by `studentId`, which comes from the server session, never from client input.
@@ -133,15 +148,16 @@ Deferred to later phases: `WritingEvaluation`, `WritingFeedback`, `PromptVersion
 - Zod validates all action inputs, and React escaping handles rendering (no `dangerouslySetInnerHTML`).
 - No secrets in the repo: `.env` is gitignored and `.env.example` is provided. The seed password comes from `SEED_STUDENT_PASSWORD`.
 - Login rate limiting; generic "invalid email or password" error.
-- Phase 2: rate limiting and a per-day budget for AI calls, with the API key used only on the server.
+- AI: `ANTHROPIC_API_KEY` is read only on the server (never `NEXT_PUBLIC_`); the production build was scanned for the key and the prompt text. Per-student daily budgets cap spend. `LLM_PROVIDER=fake` is refused when `NODE_ENV=production`.
+- The student's text is passed as data inside tags, and the examiner prompt tells the model to ignore instructions in it. Every model output is validated server-side before it touches the database.
 
 ## 7. Roadmap
 
 | Phase | Scope |
 |---|---|
 | **1 Foundation & diagnostic** (done) | Auth, profile and language mode, diagnostic, mastery model, grammar/collocation/sentence practice, vocabulary SRS, Mistake Bank, adaptive daily plan, writing practice capture, dashboard, tests |
-| 2 AI Writing Examiner | LLM provider abstraction (Anthropic), `PromptVersion`, `AIUsageLog`, versioned JSON evaluation schema + Zod validation + retry. Evaluation of stored Task 2 (then Task 1) submissions against the four criteria, with band **estimates**. Sentence-level feedback creates `MistakeOccurrence`s; revision workflow; AI-marked open production (vocabulary sentences, sentence combining) |
-| 3 Paragraph Lab & Sentence Gym | Paragraph exercises with rubrics, Task 1 visuals generated from defined data (Recharts) for all chart types, phrase library, collocation SRS |
+| **2 AI Writing Examiner** (done) | LLM provider abstraction (Anthropic + fake), `PromptVersion`, `AIUsageLog`, versioned JSON evaluation schema + validation + retry, evaluation of stored submissions against the four criteria with band **estimates**, sentence feedback → Mistake Bank, criterion skills updated, revision workflow, daily budgets. Task 1 criteria are supported by the schema; Task 1 prompts arrive with the visuals in Phase 3 |
+| 3 Paragraph Lab & Sentence Gym | AI-marked open production (vocabulary sentences, sentence combining, paragraphs) moved here from Phase 2; paragraph exercises with rubrics, Task 1 visuals generated from defined data (Recharts) for all chart types, phrase library, collocation SRS |
 | 4 Analytics & curriculum | 90-day curriculum calendar, weekly reports, trend charts, milestone assessments at days 30/60/90, timed mocks, language mode recommendation |
 | 5 Multi-student | Admin, sign-up/invite, per-student content assignment |
 
@@ -155,8 +171,18 @@ Deferred to later phases: `WritingEvaluation`, `WritingFeedback`, `PromptVersion
 6. Student B cannot read or write student A's sessions (integration test).
 7. Typecheck, lint, unit, integration and E2E tests pass.
 
-## 9. Known limitations (Phase 1)
+## 8b. Phase 2 — acceptance criteria
 
-- No AI marking yet: writing submissions wait for evaluation, and open-ended production is not marked.
+1. A stored submission can be evaluated once; concurrent or repeated requests do not create a second evaluation.
+2. Invalid model output is retried once, then fails with a controlled message, releases the claim and stores nothing.
+3. Quotes are verified against the student's text; bands are validated and the overall band is computed on the server.
+4. Errors become Mistake Bank occurrences linked to the submission; style suggestions do not; criterion skills gain one observation each.
+5. The revision check records a verdict, and only the first fix per item counts toward the pattern.
+6. Daily budgets and ownership are enforced (integration tests). The E2E journey covers evaluate → feedback → revise with the fake provider.
+
+## 9. Known limitations
+
+- AI bands are estimates from one model and are not yet calibrated against essays scored by qualified IELTS examiners (planned: a curated calibration set + eval). Open-ended production outside essays is not AI-marked until Phase 3.
+- An evaluation runs inside the server action (up to about a minute); there is no background queue yet.
 - The content set is small (30 vocabulary items, 74 exercises: 30 diagnostic and 44 practice, plus 5 writing prompts). Practice sessions can therefore be shorter than their planned minutes until more content is added. The content was written for this project and still needs review by a qualified IELTS teacher.
 - Diagnostic estimates are provisional and based on few items. The UI says so.

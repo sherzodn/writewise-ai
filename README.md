@@ -3,10 +3,10 @@
 Salohiddin uchun shaxsiy IELTS Academic Writing murabbiyi: Salohiddin's personal IELTS Academic Writing coach. He starts at about B1–B2, is aiming for Band 7.5, and studies 90 minutes a day with Uzbek ⇄ English support.
 
 - Architecture, data model, business rules and roadmap: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
-- Phase 1 QA report: [`docs/QA-PHASE1.md`](docs/QA-PHASE1.md)
+- QA reports: [`docs/QA-PHASE1.md`](docs/QA-PHASE1.md), [`docs/QA-PHASE2.md`](docs/QA-PHASE2.md)
 - Development standards (Claude Code skills): [`.claude/skills/`](.claude/skills)
 
-## Phase 1 features
+## Features (Phases 1–2)
 
 - Sign-in with database sessions and login rate limiting
 - Diagnostic assessment: 30 closed items plus a Task 2 writing sample. It gives provisional skill estimates and never invents IELTS bands.
@@ -14,7 +14,8 @@ Salohiddin uchun shaxsiy IELTS Academic Writing murabbiyi: Salohiddin's personal
 - Grammar, collocation and sentence-construction practice, marked on the server with explanations
 - Vocabulary spaced repetition with typed active recall (SM-2 style)
 - Mistake Bank: recurring patterns with every individual occurrence and targeted review
-- Timed writing practice (stored for AI evaluation in Phase 2)
+- Timed writing practice
+- AI Writing Examiner (Claude): estimated bands for the four IELTS criteria, verified quotes, sentence-level feedback in English and Uzbek, errors added to the Mistake Bank, and a revision workflow where the student rewrites each flagged passage himself
 - Language modes: Bilingual / English-dominant / English immersion
 
 ## Running locally
@@ -33,6 +34,8 @@ npm run dev                     # http://localhost:3000
 
 Sign in with `SEED_STUDENT_EMAIL` / `SEED_STUDENT_PASSWORD` from `.env`.
 
+**AI examiner:** set `ANTHROPIC_API_KEY` in `.env` (server-side only) and restart. Without it, writing is still saved and the page says the examiner is not configured. For an offline demo, set `LLM_PROVIDER="fake"` (deterministic sample feedback; refused in production). Tests and E2E always use the fake provider, so they make no paid API calls.
+
 ## Quality checks
 
 ```bash
@@ -47,7 +50,8 @@ npm run test:all          # all of the above
 ## Project structure
 
 ```text
-src/domain/          pure deterministic logic: SRS, mastery, priority, daily plan, evaluation, selection
+src/domain/          pure deterministic logic: SRS, mastery, priority, daily plan, evaluation, selection, AI-evaluation validation and band rules
+src/server/ai/       LLM provider abstraction (Anthropic, fake) and versioned examiner prompts
 src/content/         versioned learning content + Zod schemas (validated at seed time and in tests)
 src/server/          db client, auth, services (all queries scoped to the signed-in student)
 src/app/             Next.js routes and thin server actions
