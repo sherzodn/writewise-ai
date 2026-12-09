@@ -1,4 +1,5 @@
 import { WireRevisionSchema, type WireEvaluation, type WireRevision } from "@/domain/writing-evaluation";
+import { WireOpenSchema, type WireOpen } from "@/domain/open-production";
 import { LlmError, type JsonRequest, type JsonResult, type LlmProvider } from "./provider";
 
 export type FakeMode = "ok" | "invalid-once" | "invalid" | "refuse" | "down";
@@ -22,7 +23,8 @@ export class FakeProvider implements LlmProvider {
     if (this.mode === "invalid" || (this.mode === "invalid-once" && this.calls === 1)) {
       return { json: { taskType: "TASK2", criteria: [] }, model: this.model, usage, latencyMs: 1 };
     }
-    const json = req.schema === WireRevisionSchema ? fakeRevision(req.user) : fakeEvaluation(req.user);
+    const json =
+      req.schema === WireRevisionSchema ? fakeRevision(req.user) : req.schema === WireOpenSchema ? fakeOpen(req.user) : fakeEvaluation(req.user);
     return { json, model: this.model, usage, latencyMs: 1 };
   }
 }
@@ -36,6 +38,38 @@ function fakeRevision(user: string): WireRevision {
   return changed
     ? { verdict: "FIXED", comment: "The revision corrects the original problem." }
     : { verdict: "NOT_FIXED", comment: "The passage is unchanged, so the original problem remains." };
+}
+
+/**
+ * Rates every rubric criterion MET, unless the answer contains the marker error "informations",
+ * which is reported as a verbatim-quoted grammar error and lowers the accuracy criterion.
+ */
+function fakeOpen(user: string): WireOpen {
+  const answer = between(user, "student_answer");
+  const ids = [...between(user, "rubric").matchAll(/^- ([a-z_]+):/gm)].map((m) => m[1]);
+  const flawed = /\binformations\b/i.test(answer);
+  return {
+    rubric: ids.map((id) => ({
+      id,
+      rating: flawed && id === "accuracy" ? "NOT_MET" : "MET",
+      comment: flawed && id === "accuracy" ? "There is a countability error." : "This criterion is satisfied.",
+    })),
+    errors: flawed
+      ? [
+          {
+            original: answer.match(/\binformations\b/i)![0],
+            category: "GRAMMAR",
+            explanation: "'Information' is uncountable, so it has no plural form.",
+            explanationUz: "'Information' sanalmaydigan ot, ko'plik shakli yo'q.",
+            corrected: "information",
+            patternKey: null,
+          },
+        ]
+      : [],
+    feedback: flawed ? "Your idea is clear. Check countable and uncountable nouns." : "Accurate and clear. Well done.",
+    feedbackUz: flawed ? "Fikringiz aniq. Sanaladigan va sanalmaydigan otlarni tekshiring." : "Aniq va to'g'ri. Barakalla.",
+    improvedVersion: flawed ? answer.replace(/\binformations\b/gi, "information") : null,
+  };
 }
 
 function fakeEvaluation(user: string): WireEvaluation {

@@ -2,8 +2,11 @@ import type { Db } from "@/server/db";
 import { buildDailyPlan, planTotal, PLAN_POLICY } from "@/domain/daily-plan";
 import { computePriority, PRIORITY_POLICY, rankPriorities, type SkillPriority } from "@/domain/priority";
 import { recurrenceWeight, rankMistakes } from "@/domain/mistakes";
-import { localDay } from "@/domain/dates";
+import { daysBetween, localDay } from "@/domain/dates";
+import { recentMean } from "@/domain/mastery";
 import { countVocabulary } from "./vocabulary";
+import { countCollocations } from "./collocations";
+import { openAvailability } from "./open-production";
 import type { StudentCtx } from "./types";
 
 const WINDOW_DAYS = 14;
@@ -67,12 +70,16 @@ export async function getOrCreateTodayPlan(db: Db, student: StudentCtx, now = ne
   });
   if (existing) return existing;
 
-  const [priorities, skills, vocab, mistakes, writingCount] = await Promise.all([
+  const [priorities, skills, vocab, mistakes, writingCount, collCards, open, sentenceState, lastWriting] = await Promise.all([
     computeSkillPriorities(db, student.id, now),
     db.skill.findMany({ where: { practiceEnabled: true } }),
     countVocabulary(db, student.id, now),
     db.mistake.findMany({ where: { studentId: student.id, status: { in: ["ACTIVE", "IMPROVING"] } } }),
     db.writingPrompt.count({ where: { isDiagnostic: false } }),
+    countCollocations(db, student.id, now),
+    openAvailability(db),
+    db.studentSkill.findFirst({ where: { studentId: student.id, skill: { code: "sentence.construction" } } }),
+    db.writingSubmission.findFirst({ where: { studentId: student.id }, orderBy: { createdAt: "desc" }, select: { createdAt: true } }),
   ]);
   const byCategory = (cat: string) =>
     rankPriorities(skills.filter((s) => s.category === cat).map((s) => priorities.get(s.code)!).filter(Boolean));
@@ -87,6 +94,13 @@ export async function getOrCreateTodayPlan(db: Db, student: StudentCtx, now = ne
     sentence: byCategory("SENTENCE")[0] ?? null,
     activeMistakes: rankMistakes(mistakes).map((m) => ({ patternKey: m.patternKey, title: m.title, occurrenceCount: m.occurrenceCount })),
     writingAvailable: writingCount > 0,
+    collocationCards: { due: collCards.due, newAvailable: collCards.newAvailable },
+    sentenceGymAvailable: open.gym,
+    paragraphLabAvailable: open.lab,
+    sentenceEvidence: sentenceState
+      ? { evidenceCount: sentenceState.evidenceCount, recentMean: recentMean(sentenceState.recentScores) }
+      : { evidenceCount: 0, recentMean: null },
+    daysSinceFullWriting: lastWriting ? Math.floor(daysBetween(lastWriting.createdAt, now)) : null,
   });
   const total = planTotal(drafts);
   if (total > student.dailyMinutes) throw new Error(`Plan exceeds budget (${total} > ${student.dailyMinutes})`);

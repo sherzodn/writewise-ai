@@ -19,7 +19,7 @@ export async function recordMistake(
   db: DbOrTx,
   studentId: string,
   src: MistakeSource,
-  occurrence: { exerciseAttemptId?: string; writingSubmissionId?: string; originalText: string; correctedText: string },
+  occurrence: { exerciseAttemptId?: string; writingSubmissionId?: string; openTaskAttemptId?: string; originalText: string; correctedText: string },
   at: Date,
 ) {
   const existing = await db.mistake.findUnique({
@@ -49,6 +49,7 @@ export async function recordMistake(
       mistakeId: mistake.id,
       exerciseAttemptId: occurrence.exerciseAttemptId,
       writingSubmissionId: occurrence.writingSubmissionId,
+      openTaskAttemptId: occurrence.openTaskAttemptId,
       originalText: occurrence.originalText,
       correctedText: occurrence.correctedText,
       occurredAt: at,

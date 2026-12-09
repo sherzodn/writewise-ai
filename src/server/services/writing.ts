@@ -1,4 +1,5 @@
 import type { Db } from "@/server/db";
+import type { Prisma } from "@/generated/prisma/client";
 import { ServiceError, type StudentCtx } from "./types";
 
 export const MAX_WRITING_CHARS = 8000;
@@ -8,12 +9,14 @@ export function countWords(text: string): number {
   return t ? t.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length : 0;
 }
 
-/** The practice prompt the student has used least (then oldest use), for variety. */
-export async function pickPracticePrompt(db: Db, studentId: string) {
+/** The practice prompt the student has used least (then the other task type, then oldest use), for variety. */
+export async function pickPracticePrompt(db: Db, studentId: string, taskType?: "TASK1" | "TASK2") {
   const [prompts, subs] = await Promise.all([
-    db.writingPrompt.findMany({ where: { isDiagnostic: false }, orderBy: { id: "asc" } }),
-    db.writingSubmission.findMany({ where: { studentId }, select: { promptId: true, createdAt: true } }),
+    db.writingPrompt.findMany({ where: { isDiagnostic: false, ...(taskType ? { taskType } : {}) }, orderBy: { id: "asc" } }),
+    db.writingSubmission.findMany({ where: { studentId }, select: { promptId: true, createdAt: true, taskType: true }, orderBy: { createdAt: "desc" } }),
   ]);
+  // Alternate Task 1 and Task 2 when use counts tie.
+  const lastType = subs[0]?.taskType ?? null;
   if (!prompts.length) throw new ServiceError("NOT_FOUND", "No writing prompts available");
   const stats = new Map<string, { n: number; last: number }>();
   for (const s of subs) {
@@ -25,7 +28,8 @@ export async function pickPracticePrompt(db: Db, studentId: string) {
   return [...prompts].sort((a, b) => {
     const sa = stats.get(a.id) ?? { n: 0, last: 0 };
     const sb = stats.get(b.id) ?? { n: 0, last: 0 };
-    return sa.n - sb.n || sa.last - sb.last || a.id.localeCompare(b.id);
+    const sameType = (p: (typeof prompts)[number]) => (p.taskType === lastType ? 1 : 0);
+    return sa.n - sb.n || sameType(a) - sameType(b) || sa.last - sb.last || a.id.localeCompare(b.id);
   })[0];
 }
 
@@ -54,6 +58,7 @@ export async function submitPracticeWriting(
         studentId: student.id,
         promptId: prompt.id,
         promptSnapshot: prompt.prompt,
+        visualSnapshot: (prompt.visual ?? undefined) as Prisma.InputJsonValue | undefined,
         taskType: prompt.taskType,
         context: "PRACTICE",
         response: input.response,

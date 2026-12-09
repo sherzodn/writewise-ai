@@ -13,8 +13,9 @@ export async function syncContent(db: Db) {
   const skills = await db.skill.findMany({ select: { id: true, code: true } });
   const skillId = new Map(skills.map((s) => [s.code, s.id]));
 
-  for (const c of content.collocations) {
-    await db.collocation.upsert({ where: { id: c.id }, create: c, update: c });
+  for (const [i, c] of content.collocations.entries()) {
+    const data = { ...c, sortOrder: i };
+    await db.collocation.upsert({ where: { id: c.id }, create: data, update: data });
   }
 
   for (const e of content.exercises) {
@@ -36,7 +37,26 @@ export async function syncContent(db: Db) {
   }
 
   for (const w of content.writingPrompts) {
-    await db.writingPrompt.upsert({ where: { id: w.id }, create: w, update: w });
+    const data = { ...w, visual: w.visual ?? undefined };
+    await db.writingPrompt.upsert({ where: { id: w.id }, create: data, update: data });
+  }
+
+  for (const [i, p] of content.phrases.entries()) {
+    const data = { ...p, sortOrder: i };
+    await db.phrase.upsert({ where: { id: p.id }, create: data, update: data });
+  }
+
+  for (const t of content.openTasks) {
+    const { skillCode, ...rest } = t;
+    const data = {
+      ...rest,
+      skillId: skillId.get(skillCode)!,
+      collocationId: t.collocationId ?? null,
+      vocabularyItemId: t.vocabularyItemId ?? null,
+      phraseFunction: t.phraseFunction ?? null,
+      contentVersion: CONTENT_VERSION,
+    };
+    await db.openTask.upsert({ where: { id: t.id }, create: data, update: data });
   }
 
   await syncPromptVersions(db);
@@ -47,6 +67,8 @@ export async function syncContent(db: Db) {
     collocations: content.collocations.length,
     vocabulary: content.vocabulary.length,
     writingPrompts: content.writingPrompts.length,
+    phrases: content.phrases.length,
+    openTasks: content.openTasks.length,
   };
 }
 

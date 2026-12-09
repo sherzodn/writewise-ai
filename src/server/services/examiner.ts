@@ -9,6 +9,7 @@ import {
   type TaskType,
 } from "@/domain/writing-evaluation";
 import { localDay } from "@/domain/dates";
+import { describeVisual, Task1VisualSchema } from "@/domain/task1-visual";
 import type { Db } from "@/server/db";
 import { getProvider, LlmError, PROMPTS, promptHash, type LlmProvider } from "@/server/ai";
 import type { AIFeature, AIUsageStatus, MistakeCategory, Prisma } from "@/generated/prisma/client";
@@ -27,12 +28,15 @@ export const AI_POLICY = {
   evaluationsPerDay: envLimit("AI_DAILY_EVALUATIONS", 6),
   /** Revision checks per local day. */
   revisionChecksPerDay: envLimit("AI_DAILY_REVISION_CHECKS", 40),
+  /** Sentence Gym / Paragraph Lab answers marked per local day. */
+  openChecksPerDay: envLimit("AI_DAILY_OPEN_CHECKS", 40),
   /** Model calls per run: the first try plus one retry after malformed or unverifiable output. */
   maxAttempts: 2,
   /** A claim older than this is treated as abandoned (e.g. the server restarted mid-call). */
   staleClaimMs: 10 * 60_000,
   evaluationMaxTokens: 32_000,
   revisionMaxTokens: 4_000,
+  openMaxTokens: 8_000,
   /** Difficulty used when a criterion band is folded into the mastery model. */
   criterionDifficulty: 3,
   maxRevisionChars: 1_000,
@@ -63,7 +67,7 @@ export async function syncPromptVersions(db: Db) {
 
 // ───────────── Usage & budget ─────────────
 
-async function logUsage(
+export async function logUsage(
   db: DbOrTx,
   entry: {
     studentId: string;
@@ -103,24 +107,28 @@ async function logUsage(
 /** Runs started today (attempt 1 only), so a retry never consumes extra budget. */
 export async function aiUsageToday(db: DbOrTx, student: StudentCtx, now = new Date()) {
   const day = localDay(now, student.timezone);
-  const [evaluations, revisionChecks] = await Promise.all([
-    db.aIUsageLog.count({ where: { studentId: student.id, feature: "WRITING_EVALUATION", localDay: day, attempt: 1 } }),
-    db.aIUsageLog.count({ where: { studentId: student.id, feature: "REVISION_CHECK", localDay: day, attempt: 1 } }),
+  const count = (feature: AIFeature) => db.aIUsageLog.count({ where: { studentId: student.id, feature, localDay: day, attempt: 1 } });
+  const [evaluations, revisionChecks, openChecks] = await Promise.all([
+    count("WRITING_EVALUATION"),
+    count("REVISION_CHECK"),
+    count("OPEN_PRODUCTION"),
   ]);
   return {
     evaluations,
     evaluationsLimit: AI_POLICY.evaluationsPerDay,
     revisionChecks,
     revisionChecksLimit: AI_POLICY.revisionChecksPerDay,
+    openChecks,
+    openChecksLimit: AI_POLICY.openChecksPerDay,
   };
 }
 
 // ───────────── Evaluation ─────────────
 
-type CatalogueEntry = { title: string; category: MistakeCategory; subcategory: string; skillId: string };
+export type CatalogueEntry = { title: string; category: MistakeCategory; subcategory: string; skillId: string };
 
 /** Known mistake patterns from the exercise bank, so AI findings merge with practice findings. */
-async function patternCatalogue(db: DbOrTx): Promise<Map<string, CatalogueEntry>> {
+export async function patternCatalogue(db: DbOrTx): Promise<Map<string, CatalogueEntry>> {
   const rows = await db.exercise.findMany({
     distinct: ["patternKey"],
     select: { patternKey: true, mistakeTitle: true, mistakeCategory: true, mistakeSubcategory: true, skillId: true },
@@ -132,7 +140,15 @@ async function patternCatalogue(db: DbOrTx): Promise<Map<string, CatalogueEntry>
 }
 
 export function buildEvaluationRequest(
-  sub: { promptSnapshot: string; taskType: TaskType; context: string; response: string; wordCount: number; timeSpentSec: number | null },
+  sub: {
+    promptSnapshot: string;
+    visualSnapshot?: unknown;
+    taskType: TaskType;
+    context: string;
+    response: string;
+    wordCount: number;
+    timeSpentSec: number | null;
+  },
   prompt: { instructions: string; minWords: number; timeMinutes: number; questionType: string },
   catalogue: Map<string, CatalogueEntry>,
 ) {
@@ -150,6 +166,7 @@ export function buildEvaluationRequest(
     sub.promptSnapshot,
     "</task_prompt>",
     "",
+    ...visualBlock(sub.visualSnapshot),
     "<student_response>",
     sub.response,
     "</student_response>",
@@ -157,6 +174,23 @@ export function buildEvaluationRequest(
     "Known mistake patterns (use the key in patternKey only when the error clearly matches):",
     patterns,
   ].join("\n");
+}
+
+/**
+ * Task 1: the exact data the student's visual was rendered from, plus computed facts.
+ * The examiner checks accuracy against this text instead of estimating values from an image.
+ */
+function visualBlock(snapshot: unknown): string[] {
+  if (!snapshot) return [];
+  const parsed = Task1VisualSchema.safeParse(snapshot);
+  if (!parsed.success) return ["Visual data: unavailable (judge data accuracy cautiously and say so in the limitations).", ""];
+  return [
+    "The visual shown to the student was rendered from exactly this data (use it to check every figure and trend he reports):",
+    "<visual_data>",
+    describeVisual(parsed.data),
+    "</visual_data>",
+    "",
+  ];
 }
 
 const PUBLIC_FAILURE = "The AI examiner could not produce a reliable evaluation right now. Your text is saved; please try again later.";
