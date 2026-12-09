@@ -3,7 +3,8 @@
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import type { OpenResultDTO, OpenTaskDTO } from "@/server/services/open-production";
-import { submitOpenAttemptAction } from "@/app/(app)/actions";
+import { openManualPromptAction, submitOpenAttemptAction } from "@/app/(app)/actions";
+import { ManualAiPanel } from "@/components/manual-ai-panel";
 import { Alert, Badge, Button, Card } from "@/components/ui";
 import { UzText, type LanguageMode } from "@/components/uz-text";
 import { OPEN_KIND_LABEL, OPEN_VERDICT_LABEL, RATING_LABEL, FEEDBACK_CATEGORY_LABEL } from "@/components/labels";
@@ -21,7 +22,18 @@ const SCAFFOLD = [
   { id: "link", label: "Link / concluding sentence (optional)", hint: "Show how the example supports your point." },
 ] as const;
 
-export function OpenTaskRunner({ task: latest, mode, planItemId }: { task: OpenTaskDTO; mode: LanguageMode; planItemId?: string }) {
+export function OpenTaskRunner({
+  task: latest,
+  mode,
+  planItemId,
+  manual = false,
+}: {
+  task: OpenTaskDTO;
+  mode: LanguageMode;
+  planItemId?: string;
+  /** No API key: mark through the student's own Claude chat (copy and paste). */
+  manual?: boolean;
+}) {
   const router = useRouter();
   // The server re-renders after each answer (and may already pick the next task); keep showing the
   // answered task and its result until the student asks for the next one.
@@ -33,6 +45,9 @@ export function OpenTaskRunner({ task: latest, mode, planItemId }: { task: OpenT
   const [result, setResult] = useState<OpenResultDTO | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
+  // Manual mode: the prompt for this exact answer; while it is shown the answer is locked.
+  const [manualPrompt, setManualPrompt] = useState<string | null>(null);
+  const locked = manualPrompt !== null;
 
   function load(next: OpenTaskDTO) {
     setTask(next);
@@ -41,6 +56,7 @@ export function OpenTaskRunner({ task: latest, mode, planItemId }: { task: OpenT
     setParts({});
     setResult(null);
     setError(null);
+    setManualPrompt(null);
   }
   if (!result && latest.id !== task.id) load(latest);
 
@@ -62,9 +78,27 @@ export function OpenTaskRunner({ task: latest, mode, planItemId }: { task: OpenT
     if (!text || pending) return;
     setError(null);
     startTransition(async () => {
+      if (manual) {
+        const res = await openManualPromptAction({ taskId: task.id, response: text, planItemId });
+        if (res.ok) setManualPrompt(res.data);
+        else setError(res.error);
+        return;
+      }
       const res = await submitOpenAttemptAction({ taskId: task.id, response: text, planItemId });
       if (res.ok) setResult(res.data);
       else setError(res.error);
+    });
+  }
+
+  function submitPasted(reply: string) {
+    if (pending) return;
+    setError(null);
+    startTransition(async () => {
+      const res = await submitOpenAttemptAction({ taskId: task.id, response: text, planItemId, pastedReply: reply });
+      if (res.ok) {
+        setManualPrompt(null);
+        setResult(res.data);
+      } else setError(res.error);
     });
   }
 
@@ -122,10 +156,10 @@ export function OpenTaskRunner({ task: latest, mode, planItemId }: { task: OpenT
         <Card className="space-y-3">
           {isParagraph && (
             <div role="group" aria-label="Writing mode" className="flex gap-2">
-              <Button type="button" variant={guided ? "primary" : "secondary"} onClick={() => switchMode(true)} aria-pressed={guided}>
+              <Button type="button" variant={guided ? "primary" : "secondary"} onClick={() => switchMode(true)} aria-pressed={guided} disabled={locked}>
                 Guided (step by step)
               </Button>
-              <Button type="button" variant={!guided ? "primary" : "secondary"} onClick={() => switchMode(false)} aria-pressed={!guided}>
+              <Button type="button" variant={!guided ? "primary" : "secondary"} onClick={() => switchMode(false)} aria-pressed={!guided} disabled={locked}>
                 Free writing
               </Button>
             </div>
@@ -141,6 +175,7 @@ export function OpenTaskRunner({ task: latest, mode, planItemId }: { task: OpenT
                   id={`part-${p.id}`}
                   value={parts[p.id] ?? ""}
                   onChange={(e) => setParts((prev) => ({ ...prev, [p.id]: e.target.value }))}
+                  readOnly={locked}
                   rows={p.id === "topic" || p.id === "link" ? 2 : 3}
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
                 />
@@ -155,6 +190,7 @@ export function OpenTaskRunner({ task: latest, mode, planItemId }: { task: OpenT
                 id="open-answer"
                 value={free}
                 onChange={(e) => setFree(e.target.value)}
+                readOnly={locked}
                 rows={isParagraph ? 9 : 3}
                 maxLength={2000}
                 spellCheck={false}
@@ -166,11 +202,27 @@ export function OpenTaskRunner({ task: latest, mode, planItemId }: { task: OpenT
             <span className={`text-sm ${words > task.maxWords ? "text-rose-700" : "text-slate-600"}`} aria-live="polite">
               {words} word(s)
             </span>
-            <Button onClick={submit} disabled={!text || pending}>
-              {pending ? "Marking…" : "Check my answer"}
-            </Button>
+            {!locked && (
+              <Button onClick={submit} disabled={!text || pending}>
+                {pending ? (manual ? "Preparing…" : "Marking…") : manual ? "Prepare the prompt for Claude" : "Check my answer"}
+              </Button>
+            )}
           </div>
-          {error && <Alert tone="error">{error}</Alert>}
+          {manualPrompt !== null ? (
+            <ManualAiPanel
+              prompt={manualPrompt}
+              pending={pending}
+              error={error}
+              submitLabel="Check Claude's reply"
+              onSubmit={submitPasted}
+              onCancel={() => {
+                setManualPrompt(null);
+                setError(null);
+              }}
+            />
+          ) : (
+            error && <Alert tone="error">{error}</Alert>
+          )}
         </Card>
       ) : (
         <OpenResult result={result} mode={mode} onNext={nextTask} />

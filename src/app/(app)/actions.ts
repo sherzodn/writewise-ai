@@ -10,7 +10,13 @@ import { startPracticeSession, submitAnswer, type SubmitResult } from "@/server/
 import { completeDiagnostic, startOrResumeDiagnostic } from "@/server/services/diagnostic";
 import { completeVocabPlanItem, revealCard, submitReview, type VocabRevealDTO } from "@/server/services/vocabulary";
 import { submitPracticeWriting } from "@/server/services/writing";
-import { evaluateSubmission, submitRevision } from "@/server/services/examiner";
+import {
+  evaluateSubmission,
+  evaluationManualPrompt,
+  revisionManualPrompt,
+  submitRevision,
+} from "@/server/services/examiner";
+import { aiMode, MAX_PASTED_REPLY_CHARS, PastedReplyProvider, type LlmProvider } from "@/server/ai";
 import { getPlanItemForStudent } from "@/server/services/plan";
 import {
   completeCollocationPlanItem,
@@ -18,7 +24,7 @@ import {
   submitCollocationReview,
   type CollocationRevealDTO,
 } from "@/server/services/collocations";
-import { submitOpenAttempt, type OpenResultDTO } from "@/server/services/open-production";
+import { openManualPrompt, submitOpenAttempt, type OpenResultDTO } from "@/server/services/open-production";
 import { ServiceError } from "@/server/services/types";
 import { ResponseSchema } from "@/domain/evaluate";
 
@@ -36,6 +42,24 @@ async function run<T>(fn: () => Promise<T>): Promise<ActionResult<T>> {
 }
 
 const Id = z.string().min(1).max(100);
+
+// ───────────── Manual (copy-and-paste) AI mode ─────────────
+
+const PastedReply = z.string().trim().min(2).max(MAX_PASTED_REPLY_CHARS).optional();
+
+/** A pasted reply is accepted only in manual mode, so API-marked results can never be replaced by pasted ones. */
+function pastedProvider(pastedReply: string | undefined): LlmProvider | undefined {
+  if (pastedReply === undefined) {
+    if (aiMode() === "manual") throw new ServiceError("INVALID", "Paste Claude's reply first.");
+    return undefined;
+  }
+  if (aiMode() !== "manual") throw new ServiceError("INVALID", "Pasted replies are only used when the server has no AI key.");
+  return new PastedReplyProvider(pastedReply);
+}
+
+function requireManual() {
+  if (aiMode() !== "manual") throw new ServiceError("INVALID", "Manual mode is not active on this server.");
+}
 
 async function ctx() {
   return toStudentCtx(await requireStudent());
@@ -183,11 +207,20 @@ export async function completeCollocationPlanItemAction(planItemId: string): Pro
 
 // ───────────── Sentence Gym & Paragraph Lab ─────────────
 
-const OpenSchema = z.object({ taskId: Id, response: z.string().max(2000), planItemId: Id.optional() });
+const OpenSchema = z.object({ taskId: Id, response: z.string().max(2000), planItemId: Id.optional(), pastedReply: PastedReply });
+
+export async function openManualPromptAction(input: z.input<typeof OpenSchema>): Promise<ActionResult<string>> {
+  return run(async () => {
+    requireManual();
+    const { taskId, response, planItemId } = OpenSchema.parse(input);
+    return openManualPrompt(db, await ctx(), { taskId, response, planItemId });
+  });
+}
 
 export async function submitOpenAttemptAction(input: z.input<typeof OpenSchema>): Promise<ActionResult<OpenResultDTO>> {
   return run(async () => {
-    const result = await submitOpenAttempt(db, await ctx(), OpenSchema.parse(input));
+    const { pastedReply, ...rest } = OpenSchema.parse(input);
+    const result = await submitOpenAttempt(db, await ctx(), rest, { provider: pastedProvider(pastedReply) });
     revalidatePath("/", "layout");
     return result;
   });
@@ -212,21 +245,38 @@ export async function submitWritingAction(input: z.input<typeof WritingSchema>):
 
 // ───────────── AI Writing Examiner ─────────────
 
-export async function evaluateSubmissionAction(submissionId: string): Promise<ActionResult<{ overallBand: number }>> {
+export async function evaluationManualPromptAction(submissionId: string): Promise<ActionResult<string>> {
   return run(async () => {
-    const evaluation = await evaluateSubmission(db, await ctx(), Id.parse(submissionId));
+    requireManual();
+    return evaluationManualPrompt(db, await ctx(), Id.parse(submissionId));
+  });
+}
+
+export async function evaluateSubmissionAction(submissionId: string, pastedReply?: string): Promise<ActionResult<{ overallBand: number }>> {
+  return run(async () => {
+    const provider = pastedProvider(PastedReply.parse(pastedReply));
+    const evaluation = await evaluateSubmission(db, await ctx(), Id.parse(submissionId), { provider });
     revalidatePath("/", "layout");
     return { overallBand: Number(evaluation.overallBand) };
   });
 }
 
-const RevisionSchema = z.object({ feedbackId: Id, revisedText: z.string().max(1000) });
+const RevisionSchema = z.object({ feedbackId: Id, revisedText: z.string().max(1000), pastedReply: PastedReply });
+
+export async function revisionManualPromptAction(input: z.input<typeof RevisionSchema>): Promise<ActionResult<string>> {
+  return run(async () => {
+    requireManual();
+    const { feedbackId, revisedText } = RevisionSchema.parse(input);
+    return revisionManualPrompt(db, await ctx(), { feedbackId, revisedText });
+  });
+}
 
 export async function submitRevisionAction(
   input: z.input<typeof RevisionSchema>,
 ): Promise<ActionResult<{ verdict: "FIXED" | "PARTIALLY_FIXED" | "NOT_FIXED"; comment: string }>> {
   return run(async () => {
-    const rev = await submitRevision(db, await ctx(), RevisionSchema.parse(input));
+    const { pastedReply, ...rest } = RevisionSchema.parse(input);
+    const rev = await submitRevision(db, await ctx(), rest, { provider: pastedProvider(pastedReply) });
     revalidatePath("/", "layout");
     return { verdict: rev.verdict, comment: rev.comment };
   });

@@ -3,7 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { db } from "@/server/db";
 import { requireStudent } from "@/server/auth/current";
-import { isAiConfigured } from "@/server/ai";
+import { aiMode } from "@/server/ai";
 import { aiUsageToday, getEvaluationView } from "@/server/services/examiner";
 import { toStudentCtx } from "@/server/services/profile";
 import { ServiceError } from "@/server/services/types";
@@ -12,6 +12,7 @@ import { Alert, Badge, Card, PageHeader } from "@/components/ui";
 import { UzText } from "@/components/uz-text";
 import { FEEDBACK_CATEGORY_LABEL, formatBand, REVISION_VERDICT_LABEL } from "@/components/labels";
 import { EvaluateButton } from "../evaluate-button";
+import { ManualEvaluate } from "../manual-evaluate";
 import { RevisionForm } from "./revision-form";
 import { Task1VisualSchema } from "@/domain/task1-visual";
 import { Task1VisualView } from "@/components/task1-visual";
@@ -37,7 +38,7 @@ export default async function SubmissionPage({ params, searchParams }: PageProps
   const visual = parsedVisual?.success ? parsedVisual.data : null;
 
   if (!ev) {
-    const configured = isAiConfigured();
+    const ai = aiMode();
     const usage = await aiUsageToday(db, toStudentCtx(student));
     return (
       <div className="space-y-6">
@@ -61,13 +62,22 @@ export default async function SubmissionPage({ params, searchParams }: PageProps
         </Card>
         {sub.status === "EVALUATING" ? (
           <Alert tone="info">An evaluation of this text is in progress. Refresh the page in a minute.</Alert>
-        ) : configured ? (
+        ) : ai === "api" ? (
           <Card className="space-y-3">
             <p className="text-sm text-slate-700">
               The AI examiner gives an <strong>estimated</strong> band for each of the four criteria, marks specific sentences, and
               asks you to revise them yourself. Evaluations used today: {usage.evaluations} of {usage.evaluationsLimit}.
             </p>
             <EvaluateButton submissionId={sub.id} />
+          </Card>
+        ) : ai === "manual" ? (
+          <Card className="space-y-3">
+            <p className="text-sm text-slate-700">
+              This server has no AI key, so the evaluation runs in <strong>your own Claude chat</strong>: copy one prompt, paste it into
+              Claude, and paste the reply back. The app checks the reply (four criteria, quotes from your text) before saving it. Bands
+              are <strong>estimates</strong>.
+            </p>
+            <ManualEvaluate submissionId={sub.id} />
           </Card>
         ) : (
           <Alert tone="warning">
@@ -101,7 +111,8 @@ export default async function SubmissionPage({ params, searchParams }: PageProps
           </p>
         </div>
         <p className="min-w-0 flex-1 text-sm text-slate-600">
-          This is an AI <strong>estimate</strong> from one piece of writing, not an official IELTS result. Confidence:{" "}
+          This is an AI <strong>estimate</strong> from one piece of writing, not an official IELTS result.
+          {ev.provider === "manual" && <> It was produced in your own Claude chat (manual mode) and checked by the app.</>} Confidence:{" "}
           <strong>{result.confidenceAndLimitations.confidence.toLowerCase()}</strong>.
           {result.confidenceAndLimitations.notes.length > 0 && <> {result.confidenceAndLimitations.notes.join(" ")}</>}
         </p>
@@ -196,7 +207,7 @@ export default async function SubmissionPage({ params, searchParams }: PageProps
                 <span className="font-medium">Practice: </span>
                 {f.practicePrompt}
               </p>
-              <RevisionForm feedbackId={f.id} original={f.original} corrected={f.corrected} />
+              <RevisionForm feedbackId={f.id} original={f.original} corrected={f.corrected} manual={aiMode() === "manual"} />
             </Card>
           );
         })}

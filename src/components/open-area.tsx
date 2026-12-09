@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { db } from "@/server/db";
+import { aiMode } from "@/server/ai";
 import type { StudentCtx } from "@/server/services/types";
 import { listOpenAttempts, nextOpenTask, openAvailability, planBlockProgress, type OpenArea } from "@/server/services/open-production";
 import { Alert, Badge, Card, EmptyState, Progress } from "@/components/ui";
@@ -22,7 +23,7 @@ export async function OpenArea({
   if (!available[area]) {
     return (
       <Alert tone="warning">
-        AI marking is not configured on this server, so open answers cannot be marked yet. Closed{" "}
+        AI marking is turned off on this server, so open answers cannot be marked. Closed{" "}
         <Link href="/practice" className="underline">practice</Link> is still available.
       </Alert>
     );
@@ -49,7 +50,7 @@ export async function OpenArea({
       )}
 
       {task ? (
-        <OpenTaskRunner key={area} task={task} mode={student.languageMode} planItemId={planItemId} />
+        <OpenTaskRunner key={area} task={task} mode={student.languageMode} planItemId={planItemId} manual={aiMode() === "manual"} />
       ) : (
         <EmptyState title="No task available">Try another focus, or come back later.</EmptyState>
       )}
